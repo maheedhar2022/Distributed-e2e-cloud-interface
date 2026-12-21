@@ -1,0 +1,64 @@
+import json
+import logging
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
+
+from app.config import Settings
+from app.services.aws_clients import AWSClientBundle
+
+logger = logging.getLogger(__name__)
+
+
+class SNSAlertService:
+    """Publishes operational alerts to SNS with per-key throttling/deduplication."""
+
+    def __init__(self, clients: AWSClientBundle, settings: Settings) -> None:
+        self.sns = clients.sns
+        self.settings = settings
+        self.throttle_seconds = settings.sns_throttle_seconds
+        self._last_sent: Dict[str, float] = {}
+        self._topic_arn: Optional[str] = None
+
+    def get_topic_arn(self) -> str:
+        if self._topic_arn:
+            return self._topic_arn
+        resp = self.sns.create_topic(Name=self.settings.sns_topic_name)
+        self._topic_arn = resp["TopicArn"]
+        return self._topic_arn
+
+    def publish_alert(
+        self,
+        alert_type: str,
+        subject: str,
+        message: str,
+        details: Optional[Dict[str, Any]] = None,
+        dedupe_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        key = dedupe_key or f"{alert_type}:{subject}"
+        now = time.monotonic()
+        last = self._last_sent.get(key)
+        if last is not None and (now - last) < self.throttle_seconds:
+            return {"published": False, "throttled": True, "dedupe_key": key}
+
+        payload = {
+            "alert_type": alert_type,
+            "subject": subject,
+            "message": message,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "details": details or {},
+        }
+        topic_arn = self.get_topic_arn()
+        resp = self.sns.publish(
+            TopicArn=topic_arn,
+            Subject=subject[:100],
+            Message=json.dumps(payload),
+        )
+        self._last_sent[key] = now
+        logger.warning("SNS alert published: %s", subject, extra={"outcome": alert_type})
+        return {
+            "published": True,
+            "throttled": False,
+            "message_id": resp.get("MessageId"),
+            "topic_arn": topic_arn,
+        }

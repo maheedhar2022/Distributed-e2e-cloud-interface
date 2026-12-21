@@ -1,0 +1,92 @@
+import os
+from dataclasses import dataclass, field
+from typing import List, Optional
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+@dataclass
+class Settings:
+    """Central application configuration separating local and cloud modes."""
+
+    app_env: str = os.getenv("APP_ENV", "local").lower()
+    flask_env: str = os.getenv("FLASK_ENV", "development")
+    secret_key: str = os.getenv("SECRET_KEY", "local-dev-secret-change-in-production")
+    log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()
+    max_content_length: int = int(os.getenv("MAX_CONTENT_LENGTH", str(1024 * 1024)))
+
+    # API Security
+    edge_api_keys: List[str] = field(
+        default_factory=lambda: [
+            k.strip()
+            for k in os.getenv("EDGE_API_KEYS", "apex-edge-key-01,apex-edge-key-02").split(",")
+            if k.strip()
+        ]
+    )
+    admin_api_key: str = os.getenv("ADMIN_API_KEY", "apex-admin-key-local")
+
+    # AWS / Moto Configuration
+    aws_region: str = os.getenv("AWS_REGION", "us-east-1")
+    aws_access_key_id: Optional[str] = os.getenv("AWS_ACCESS_KEY_ID")
+    aws_secret_access_key: Optional[str] = os.getenv("AWS_SECRET_ACCESS_KEY")
+    aws_endpoint_url: Optional[str] = os.getenv("AWS_ENDPOINT_URL") or None
+
+    # Resource Names
+    sqs_queue_name: str = os.getenv("SQS_QUEUE_NAME", "apex-events-queue")
+    sqs_dlq_name: str = os.getenv("SQS_DLQ_NAME", "apex-events-dlq")
+    s3_bucket_name: str = os.getenv("S3_BUCKET_NAME", "apex-eventhub-archive")
+    sns_topic_name: str = os.getenv("SNS_TOPIC_NAME", "apex-eventhub-alerts")
+    sns_alert_queue_name: str = os.getenv("SNS_ALERT_QUEUE_NAME", "apex-alerts-inbox")
+
+    ddb_events_table: str = os.getenv("DDB_EVENTS_TABLE", "apex-events")
+    ddb_device_state_table: str = os.getenv("DDB_DEVICE_STATE_TABLE", "apex-device-state")
+    ddb_attempts_table: str = os.getenv("DDB_ATTEMPTS_TABLE", "apex-processing-attempts")
+    ddb_reconciliations_table: str = os.getenv("DDB_RECONCILIATIONS_TABLE", "apex-reconciliations")
+    ddb_audit_table: str = os.getenv("DDB_AUDIT_TABLE", "apex-audit-logs")
+
+    # Worker & Reconciliation Tuning
+    delay_threshold_seconds: int = int(os.getenv("DELAY_THRESHOLD_SECONDS", "30"))
+    worker_poll_wait_seconds: int = int(os.getenv("WORKER_POLL_WAIT_SECONDS", "5"))
+    worker_batch_size: int = int(os.getenv("WORKER_BATCH_SIZE", "10"))
+    worker_poll_interval_seconds: float = float(os.getenv("WORKER_POLL_INTERVAL_SECONDS", "0.5"))
+    sns_throttle_seconds: int = int(os.getenv("SNS_THROTTLE_SECONDS", "60"))
+
+    api_host: str = os.getenv("API_HOST", "127.0.0.1")
+    api_port: int = int(os.getenv("API_PORT", "8000"))
+
+    @property
+    def is_local(self) -> bool:
+        return self.app_env == "local"
+
+    def validate_safety(self) -> None:
+        """Prevent accidental calls to real AWS in local mode or dummy creds in cloud mode."""
+        if self.is_local:
+            if not self.aws_endpoint_url:
+                raise RuntimeError(
+                    "SAFETY GUARD: APP_ENV=local requires AWS_ENDPOINT_URL to point to a local emulator."
+                )
+            if not (
+                self.aws_endpoint_url.startswith("http://127.0.0.1")
+                or self.aws_endpoint_url.startswith("http://localhost")
+                or self.aws_endpoint_url.startswith("http://moto")
+                or self.aws_endpoint_url.startswith("http://localstack")
+            ):
+                raise RuntimeError(
+                    f"SAFETY GUARD: Unsafe local endpoint URL '{self.aws_endpoint_url}'."
+                )
+            if self.aws_access_key_id not in ("test", "mock", "local", "dummy", None):
+                raise RuntimeError(
+                    "SAFETY GUARD: Non-dummy AWS_ACCESS_KEY_ID detected in local mode."
+                )
+        else:
+            if self.aws_access_key_id == "test" or self.aws_secret_access_key == "test":
+                raise RuntimeError(
+                    "SAFETY GUARD: Dummy credentials cannot be used when APP_ENV != local."
+                )
+
+
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.validate_safety()
+    return settings

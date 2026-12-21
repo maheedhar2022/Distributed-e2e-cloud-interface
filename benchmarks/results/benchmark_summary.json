@@ -1,0 +1,156 @@
+{
+  "generated_at_utc": "2026-12-21T05:48:09.211558+00:00",
+  "environment": "Local Windows Python 3.11.5 + Moto Server (in-memory emulator)",
+  "workload": {
+    "locust_users": 10,
+    "spawn_rate": 5,
+    "duration_sec": 10
+  },
+  "simulator_mixed_run": {
+    "total": 35,
+    "accepted": 31,
+    "rejected": 4,
+    "buffered": 0,
+    "unauthorized": 0,
+    "buffered_in_db": 0
+  },
+  "system_stats_after_drain": {
+    "latency_ms": {
+      "avg": 17100.57,
+      "p50": 16841.03,
+      "p95": 32071.44,
+      "p99": 33934.85
+    },
+    "outcome_distribution": {
+      "DELAYED": 14,
+      "DUPLICATE": 16,
+      "MALFORMED": 4,
+      "OUT_OF_ORDER": 5,
+      "PROCESSED": 78
+    },
+    "summary": {
+      "active_devices": 13,
+      "delayed": 14,
+      "dlq_backlog": 0,
+      "duplicates": 16,
+      "gaps_detected": 8,
+      "malformed": 4,
+      "out_of_order": 5,
+      "processed_in_order": 78,
+      "processing_failures": 0,
+      "queue_backlog": 5,
+      "total_received": 117,
+      "unique_events_stored": 98
+    },
+    "time_series": [
+      {
+        "bucket": "2026-12-21T05:47",
+        "ingested": 98,
+        "processed": 79
+      },
+      {
+        "bucket": "2026-12-21T05:48",
+        "ingested": 0,
+        "processed": 19
+      }
+    ]
+  },
+  "locust_http_stats": [
+    {
+      "Type": "POST",
+      "Name": "/api/v1/events [delayed]",
+      "Request Count": "9",
+      "Failure Count": "0",
+      "Median Response Time": "680.0",
+      "Average Response Time": "575.2099777776797",
+      "Min Response Time": "337.76700000089477",
+      "Max Response Time": "801.191700000345",
+      "Average Content Size": "237.0",
+      "Requests/s": "1.0473745159615093",
+      "Failures/s": "0.0",
+      "50%": "680",
+      "66%": "710",
+      "75%": "720",
+      "80%": "750",
+      "90%": "800",
+      "95%": "800",
+      "98%": "800",
+      "99%": "800",
+      "99.9%": "800",
+      "99.99%": "800",
+      "100%": "800"
+    },
+    {
+      "Type": "POST",
+      "Name": "/api/v1/events [duplicate]",
+      "Request Count": "15",
+      "Failure Count": "0",
+      "Median Response Time": "750.0",
+      "Average Response Time": "803.1792266665434",
+      "Min Response Time": "657.516499999474",
+      "Max Response Time": "1153.0198999989807",
+      "Average Content Size": "237.0",
+      "Requests/s": "1.7456241932691823",
+      "Failures/s": "0.0",
+      "50%": "750",
+      "66%": "790",
+      "75%": "850",
+      "80%": "880",
+      "90%": "1000",
+      "95%": "1200",
+      "98%": "1200",
+      "99%": "1200",
+      "99.9%": "1200",
+      "99.99%": "1200",
+      "100%": "1200"
+    },
+    {
+      "Type": "POST",
+      "Name": "/api/v1/events [valid]",
+      "Request Count": "68",
+      "Failure Count": "0",
+      "Median Response Time": "750.0",
+      "Average Response Time": "744.8350235295841",
+      "Min Response Time": "280.6918999995105",
+      "Max Response Time": "1478.1867999990936",
+      "Average Content Size": "237.01470588235293",
+      "Requests/s": "7.913496342820293",
+      "Failures/s": "0.0",
+      "50%": "750",
+      "66%": "780",
+      "75%": "820",
+      "80%": "840",
+      "90%": "890",
+      "95%": "970",
+      "98%": "1400",
+      "99%": "1500",
+      "99.9%": "1500",
+      "99.99%": "1500",
+      "100%": "1500"
+    },
+    {
+      "Type": "",
+      "Name": "Aggregated",
+      "Request Count": "92",
+      "Failure Count": "0",
+      "Median Response Time": "750.0",
+      "Average Response Time": "737.7539108696628",
+      "Min Response Time": "280.6918999995105",
+      "Max Response Time": "1478.1867999990936",
+      "Average Content Size": "237.0108695652174",
+      "Requests/s": "10.706495052050984",
+      "Failures/s": "0.0",
+      "50%": "750",
+      "66%": "780",
+      "75%": "800",
+      "80%": "830",
+      "90%": "880",
+      "95%": "1000",
+      "98%": "1400",
+      "99%": "1500",
+      "99.9%": "1500",
+      "99.99%": "1500",
+      "100%": "1500"
+    }
+  ]
+}

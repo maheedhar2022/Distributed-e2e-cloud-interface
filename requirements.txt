@@ -1,0 +1,11 @@
+Flask==3.1.0
+pydantic==2.9.2
+pydantic-settings==2.5.2
+boto3==1.35.70
+moto[server]==5.0.21
+python-dotenv==1.0.1
+requests==2.32.3
+waitress==3.0.2
+gunicorn==23.0.0
+pytest==8.3.3
+locust==2.32.4

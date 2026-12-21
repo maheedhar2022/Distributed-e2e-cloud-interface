@@ -1,0 +1,424 @@
+import json
+import logging
+import math
+import uuid
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from typing import Any, Dict, List
+
+from flask import Blueprint, current_app, g, jsonify, request
+from pydantic import ValidationError
+
+from app.auth.api_key import require_edge_api_key
+from app.schemas.events import EventEnvelope
+
+logger = logging.getLogger(__name__)
+api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
+
+
+def _ctx() -> Dict[str, Any]:
+    return current_app.extensions["apex"]
+
+
+def _percentile(sorted_vals: List[float], pct: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    k = (len(sorted_vals) - 1) * (pct / 100.0)
+    f = math.floor(k)
+    c = math.ceil(k)
+    if f == c:
+        return round(sorted_vals[int(k)], 2)
+    return round(sorted_vals[f] * (c - k) + sorted_vals[c] * (k - f), 2)
+
+
+@api_bp.route("/health", methods=["GET"])
+def health_check():
+    ctx = _ctx()
+    settings = ctx["settings"]
+    clients = ctx["clients"]
+    checks = {"sqs": "unknown", "dynamodb": "unknown", "s3": "unknown"}
+    healthy = True
+    try:
+        clients.sqs.get_queue_url(QueueName=settings.sqs_queue_name)
+        checks["sqs"] = "ok"
+    except Exception as exc:
+        checks["sqs"] = f"error: {exc}"
+        healthy = False
+    try:
+        clients.dynamodb_client.describe_table(TableName=settings.ddb_events_table)
+        checks["dynamodb"] = "ok"
+    except Exception as exc:
+        checks["dynamodb"] = f"error: {exc}"
+        healthy = False
+    try:
+        clients.s3.head_bucket(Bucket=settings.s3_bucket_name)
+        checks["s3"] = "ok"
+    except Exception as exc:
+        checks["s3"] = f"error: {exc}"
+        healthy = False
+
+    status_code = 200 if healthy else 503
+    return jsonify(
+        {
+            "status": "healthy" if healthy else "degraded",
+            "environment": settings.app_env,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "checks": checks,
+        }
+    ), status_code
+
+
+@api_bp.route("/events", methods=["POST"])
+@require_edge_api_key
+def ingest_event():
+    ctx = _ctx()
+    settings = ctx["settings"]
+    s3 = ctx["s3"]
+    repo = ctx["repo"]
+    sqs = ctx["clients"].sqs
+
+    raw_body = request.get_json(silent=True)
+    if not isinstance(raw_body, dict):
+        rejection_id = f"rej-{uuid.uuid4()}"
+        s3.archive_rejected_event(
+            rejection_id,
+            request.get_data(as_text=True),
+            "Invalid or non-object JSON payload",
+        )
+        repo.record_audit_log(
+            category="INGESTION",
+            action="REJECTED_MALFORMED",
+            message="Invalid JSON payload rejected",
+            details={"rejection_id": rejection_id},
+        )
+        return jsonify({"error": "Bad Request", "message": "Request body must be a JSON object."}), 400
+
+    try:
+        event = EventEnvelope.model_validate(raw_body)
+    except ValidationError as exc:
+        rejection_id = f"rej-{uuid.uuid4()}"
+        err_details = json.loads(exc.json(include_url=False))
+        s3.archive_rejected_event(rejection_id, raw_body, json.dumps(err_details))
+        repo.record_audit_log(
+            category="INGESTION",
+            action="REJECTED_MALFORMED",
+            message="Schema validation failed",
+            event_id=str(raw_body.get("event_id", "")) or None,
+            device_id=str(raw_body.get("device_id", "")) or None,
+            details={"rejection_id": rejection_id, "errors": err_details},
+        )
+        return (
+            jsonify(
+                {
+                    "error": "Validation Error",
+                    "message": "Event payload failed schema validation.",
+                    "rejection_id": rejection_id,
+                    "details": err_details,
+                }
+            ),
+            422,
+        )
+
+    # Enrich with ingestion timestamp for end-to-end latency calculation
+    envelope_dict = event.model_dump(mode="json")
+    envelope_dict["metadata"] = dict(envelope_dict.get("metadata") or {})
+    envelope_dict["metadata"]["_ingested_at"] = datetime.now(timezone.utc).isoformat()
+    envelope_dict["metadata"]["_request_id"] = getattr(g, "request_id", None)
+
+    queue_url = sqs.get_queue_url(QueueName=settings.sqs_queue_name)["QueueUrl"]
+    send_resp = sqs.send_message(
+        QueueUrl=queue_url,
+        MessageBody=json.dumps(envelope_dict),
+    )
+
+    logger.info(
+        "Event enqueued to SQS",
+        extra={"event_id": event.event_id, "device_id": event.device_id, "status_code": 202},
+    )
+    return (
+        jsonify(
+            {
+                "status": "accepted",
+                "event_id": event.event_id,
+                "device_id": event.device_id,
+                "sequence_number": event.sequence_number,
+                "sqs_message_id": send_resp.get("MessageId"),
+                "request_id": getattr(g, "request_id", None),
+            }
+        ),
+        202,
+    )
+
+
+@api_bp.route("/events", methods=["GET"])
+def list_events():
+    repo = _ctx()["repo"]
+    device_id = request.args.get("device_id", "").strip()
+    outcome = request.args.get("outcome", "").strip().upper()
+    query = request.args.get("q", "").strip().lower()
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 25))))
+
+    events = repo.list_events(limit=500)
+    if device_id:
+        events = [e for e in events if e.get("device_id") == device_id]
+    if outcome:
+        events = [
+            e
+            for e in events
+            if (e.get("reconciliation_outcome") or e.get("status", "")).upper() == outcome
+            or outcome in [a.upper() for a in e.get("anomalies", [])]
+        ]
+    if query:
+        events = [
+            e
+            for e in events
+            if query in e.get("event_id", "").lower() or query in e.get("device_id", "").lower()
+        ]
+
+    total = len(events)
+    start = (page - 1) * page_size
+    return jsonify(
+        {
+            "items": events[start : start + page_size],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+        }
+    )
+
+
+@api_bp.route("/events/<event_id>", methods=["GET"])
+def get_event_detail(event_id: str):
+    repo = _ctx()["repo"]
+    event = repo.get_event(event_id)
+    if not event:
+        return jsonify({"error": "Not Found", "message": f"Event {event_id} not found."}), 404
+    attempts = repo.list_attempts(event_id=event_id)
+    return jsonify({"event": event, "attempts": attempts})
+
+
+@api_bp.route("/devices", methods=["GET"])
+def list_devices():
+    repo = _ctx()["repo"]
+    return jsonify({"items": repo.list_devices()})
+
+
+@api_bp.route("/devices/<device_id>", methods=["GET"])
+def get_device_detail(device_id: str):
+    repo = _ctx()["repo"]
+    device = repo.get_device(device_id)
+    if not device:
+        return jsonify({"error": "Not Found", "message": f"Device {device_id} not found."}), 404
+    events = [e for e in repo.list_events(limit=500) if e.get("device_id") == device_id]
+    return jsonify({"device": device, "events": events[:50]})
+
+
+@api_bp.route("/reconciliations", methods=["GET"])
+def list_reconciliations():
+    repo = _ctx()["repo"]
+    limit = min(500, max(1, int(request.args.get("limit", 100))))
+    return jsonify({"items": repo.list_reconciliations(limit=limit)})
+
+
+@api_bp.route("/audit-logs", methods=["GET"])
+def list_audit_logs():
+    repo = _ctx()["repo"]
+    limit = min(200, max(1, int(request.args.get("limit", 100))))
+    return jsonify(
+        {
+            "audit_logs": repo.list_audit_logs(limit=limit),
+            "attempts": repo.list_attempts(limit=limit),
+        }
+    )
+
+
+@api_bp.route("/queues", methods=["GET"])
+def get_queue_metrics():
+    ctx = _ctx()
+    settings = ctx["settings"]
+    sqs = ctx["clients"].sqs
+
+    def _attrs(queue_name: str) -> Dict[str, Any]:
+        url = sqs.get_queue_url(QueueName=queue_name)["QueueUrl"]
+        raw = sqs.get_queue_attributes(
+            QueueUrl=url,
+            AttributeNames=[
+                "ApproximateNumberOfMessages",
+                "ApproximateNumberOfMessagesNotVisible",
+                "ApproximateNumberOfMessagesDelayed",
+            ],
+        ).get("Attributes", {})
+        return {
+            "queue_name": queue_name,
+            "queue_url": url,
+            "visible": int(raw.get("ApproximateNumberOfMessages", 0)),
+            "in_flight": int(raw.get("ApproximateNumberOfMessagesNotVisible", 0)),
+            "delayed": int(raw.get("ApproximateNumberOfMessagesDelayed", 0)),
+        }
+
+    # Peek alert inbox without deleting so dashboard can display notification history
+    alert_url = sqs.get_queue_url(QueueName=settings.sns_alert_queue_name)["QueueUrl"]
+    alert_msgs = sqs.receive_message(
+        QueueUrl=alert_url, MaxNumberOfMessages=10, VisibilityTimeout=0
+    ).get("Messages", [])
+    parsed_alerts = []
+    for m in alert_msgs:
+        try:
+            body = json.loads(m["Body"])
+            inner = json.loads(body["Message"]) if "Message" in body else body
+            parsed_alerts.append(inner)
+        except Exception:
+            parsed_alerts.append({"raw": m.get("Body")})
+
+    return jsonify(
+        {
+            "main_queue": _attrs(settings.sqs_queue_name),
+            "dlq": _attrs(settings.sqs_dlq_name),
+            "alerts_inbox": _attrs(settings.sns_alert_queue_name),
+            "recent_alerts": parsed_alerts,
+        }
+    )
+
+
+@api_bp.route("/stats", methods=["GET"])
+def get_stats():
+    ctx = _ctx()
+    repo = ctx["repo"]
+    settings = ctx["settings"]
+    sqs = ctx["clients"].sqs
+
+    events = repo.list_events(limit=1000)
+    reconciliations = repo.list_reconciliations(limit=1000)
+    devices = repo.list_devices()
+    audits = repo.list_audit_logs(limit=1000)
+    attempts = repo.list_attempts(limit=1000)
+
+    # Mutually exclusive primary reconciliation outcomes
+    primary_counts = Counter(r.get("outcome", "PROCESSED") for r in reconciliations)
+    # Anomaly flags (can overlap on a single event, reported separately)
+    anomaly_counts = Counter()
+    for r in reconciliations:
+        for a in r.get("anomalies", []):
+            anomaly_counts[a] += 1
+
+    malformed_count = sum(1 for a in audits if a.get("action") == "REJECTED_MALFORMED")
+    failed_attempts = sum(
+        1 for att in attempts if "FAIL" in att.get("status", "") or "CRASH" in att.get("status", "")
+    )
+
+    latencies = sorted(
+        float(e["processing_latency_ms"])
+        for e in events
+        if e.get("processing_latency_ms") is not None
+    )
+
+    # Queue backlog
+    queue_backlog = 0
+    dlq_backlog = 0
+    try:
+        q_url = sqs.get_queue_url(QueueName=settings.sqs_queue_name)["QueueUrl"]
+        q_attrs = sqs.get_queue_attributes(
+            QueueUrl=q_url, AttributeNames=["ApproximateNumberOfMessages"]
+        ).get("Attributes", {})
+        queue_backlog = int(q_attrs.get("ApproximateNumberOfMessages", 0))
+
+        dlq_url = sqs.get_queue_url(QueueName=settings.sqs_dlq_name)["QueueUrl"]
+        dlq_attrs = sqs.get_queue_attributes(
+            QueueUrl=dlq_url, AttributeNames=["ApproximateNumberOfMessages"]
+        ).get("Attributes", {})
+        dlq_backlog = int(dlq_attrs.get("ApproximateNumberOfMessages", 0))
+    except Exception:
+        pass
+
+    # Time series grouped by minute (HH:MM UTC)
+    bucket_ingested: Dict[str, int] = defaultdict(int)
+    bucket_processed: Dict[str, int] = defaultdict(int)
+    for e in events:
+        ing_min = (e.get("ingested_at") or e.get("timestamp") or "")[:16]
+        proc_min = (e.get("processed_at") or "")[:16]
+        if ing_min:
+            bucket_ingested[ing_min] += 1
+        if proc_min:
+            bucket_processed[proc_min] += 1
+
+    all_mins = sorted(set(bucket_ingested.keys()) | set(bucket_processed.keys()))[-15:]
+    time_series = [
+        {
+            "bucket": m,
+            "ingested": bucket_ingested[m],
+            "processed": bucket_processed[m],
+        }
+        for m in all_mins
+    ]
+
+    total_unique_events = len(events)
+    total_reconciliations = len(reconciliations)
+
+    return jsonify(
+        {
+            "summary": {
+                "total_received": total_reconciliations + malformed_count,
+                "unique_events_stored": total_unique_events,
+                "processed_in_order": primary_counts.get("PROCESSED", 0),
+                "duplicates": primary_counts.get("DUPLICATE", 0),
+                "malformed": malformed_count,
+                "delayed": anomaly_counts.get("DELAYED", 0),
+                "out_of_order": anomaly_counts.get("OUT_OF_ORDER", 0),
+                "gaps_detected": anomaly_counts.get("GAP_DETECTED", 0),
+                "processing_failures": failed_attempts,
+                "queue_backlog": queue_backlog,
+                "dlq_backlog": dlq_backlog,
+                "active_devices": len(devices),
+            },
+            "latency_ms": {
+                "avg": round(sum(latencies) / len(latencies), 2) if latencies else 0.0,
+                "p50": _percentile(latencies, 50),
+                "p95": _percentile(latencies, 95),
+                "p99": _percentile(latencies, 99),
+            },
+            "outcome_distribution": {
+                "PROCESSED": primary_counts.get("PROCESSED", 0),
+                "DUPLICATE": primary_counts.get("DUPLICATE", 0),
+                "DELAYED": primary_counts.get("DELAYED", 0),
+                "OUT_OF_ORDER": primary_counts.get("OUT_OF_ORDER", 0),
+                "MALFORMED": malformed_count,
+            },
+            "time_series": time_series,
+        }
+    )
+
+
+@api_bp.route("/benchmarks", methods=["GET"])
+def list_benchmarks():
+    s3 = _ctx()["s3"]
+    reports = s3.list_reports(prefix="benchmarks/")
+    return jsonify({"items": reports})
+
+
+@api_bp.route("/simulate", methods=["POST"])
+def trigger_local_simulation():
+    """Local-only endpoint to trigger edge simulation safely without exposing API keys in UI."""
+    settings = _ctx()["settings"]
+    if not settings.is_local:
+        return jsonify({"error": "Forbidden", "message": "Simulation endpoint is local-only."}), 403
+
+    body = request.get_json(silent=True) or {}
+    scenario = body.get("scenario", "mixed")
+    devices = min(10, max(1, int(body.get("devices", 3))))
+    events_per_device = min(25, max(1, int(body.get("events_per_device", 5))))
+
+    from simulators.edge_simulator import EdgeDeviceSimulator, SimulatorConfig
+
+    api_url = f"http://127.0.0.1:{settings.api_port}/api/v1/events"
+    cfg = SimulatorConfig(
+        api_url=api_url,
+        api_key=settings.edge_api_keys[0],
+        devices=devices,
+        events_per_device=events_per_device,
+        rate_per_sec=0,
+        scenario=scenario,
+    )
+    sim = EdgeDeviceSimulator(cfg, sleep_fn=lambda _: None)
+    result = sim.run(simulate_outage=False)
+    return jsonify({"scenario": scenario, "result": result}), 200
