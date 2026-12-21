@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 
 from flask import Blueprint, current_app, g, jsonify, request
 from pydantic import ValidationError
+from werkzeug.exceptions import BadRequest
 
 from app.auth.api_key import require_edge_api_key
 from app.schemas.events import EventEnvelope
@@ -29,6 +30,16 @@ def _percentile(sorted_vals: List[float], pct: float) -> float:
     if f == c:
         return round(sorted_vals[int(k)], 2)
     return round(sorted_vals[f] * (c - k) + sorted_vals[c] * (k - f), 2)
+
+
+def _int_arg(name: str, default: int, minimum: int, maximum: int) -> int:
+    """Parse and clamp an integer query parameter, returning a client error on bad input."""
+    raw = request.args.get(name, str(default))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise BadRequest(f"'{name}' must be an integer.") from exc
+    return min(maximum, max(minimum, value))
 
 
 @api_bp.route("/health", methods=["GET"])
@@ -156,8 +167,8 @@ def list_events():
     device_id = request.args.get("device_id", "").strip()
     outcome = request.args.get("outcome", "").strip().upper()
     query = request.args.get("q", "").strip().lower()
-    page = max(1, int(request.args.get("page", 1)))
-    page_size = min(100, max(1, int(request.args.get("page_size", 25))))
+    page = _int_arg("page", 1, 1, 2**31 - 1)
+    page_size = _int_arg("page_size", 25, 1, 100)
 
     events = repo.list_events(limit=500)
     if device_id:
@@ -217,14 +228,14 @@ def get_device_detail(device_id: str):
 @api_bp.route("/reconciliations", methods=["GET"])
 def list_reconciliations():
     repo = _ctx()["repo"]
-    limit = min(500, max(1, int(request.args.get("limit", 100))))
+    limit = _int_arg("limit", 100, 1, 500)
     return jsonify({"items": repo.list_reconciliations(limit=limit)})
 
 
 @api_bp.route("/audit-logs", methods=["GET"])
 def list_audit_logs():
     repo = _ctx()["repo"]
-    limit = min(200, max(1, int(request.args.get("limit", 100))))
+    limit = _int_arg("limit", 100, 1, 200)
     return jsonify(
         {
             "audit_logs": repo.list_audit_logs(limit=limit),
@@ -403,10 +414,20 @@ def trigger_local_simulation():
     if not settings.is_local:
         return jsonify({"error": "Forbidden", "message": "Simulation endpoint is local-only."}), 403
 
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Bad Request", "message": "Request body must be a JSON object."}), 400
     scenario = body.get("scenario", "mixed")
-    devices = min(10, max(1, int(body.get("devices", 3))))
-    events_per_device = min(25, max(1, int(body.get("events_per_device", 5))))
+    valid_scenarios = {"normal", "duplicates", "malformed", "delayed", "out_of_order", "mixed", "network_outage"}
+    if scenario not in valid_scenarios:
+        return jsonify({"error": "Bad Request", "message": "Unsupported simulation scenario."}), 400
+    try:
+        devices = min(10, max(1, int(body.get("devices", 3))))
+        events_per_device = min(25, max(1, int(body.get("events_per_device", 5))))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Bad Request", "message": "devices and events_per_device must be integers."}), 400
 
     from simulators.edge_simulator import EdgeDeviceSimulator, SimulatorConfig
 

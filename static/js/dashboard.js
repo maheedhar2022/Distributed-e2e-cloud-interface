@@ -84,7 +84,7 @@ function renderCharts(data) {
         { label: "Processed", data: proc, borderColor: "#10b981", tension: 0.3 },
       ],
     },
-    options: { plugins: { legend: { labels: { color: "#cbd5e1" } } }, scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } } },
+    options: { plugins: { legend: { labels: { color: "#716e84" } } }, scales: { x: { ticks: { color: "#858398" } }, y: { ticks: { color: "#858398" } } } },
   });
 
   const dist = data.outcome_distribution || {};
@@ -95,7 +95,7 @@ function renderCharts(data) {
       labels: Object.keys(dist),
       datasets: [{ data: Object.values(dist), backgroundColor: ["#10b981", "#f59e0b", "#0ea5e9", "#a855f7", "#f43f5e"] }],
     },
-    options: { plugins: { legend: { labels: { color: "#cbd5e1" } } } },
+    options: { plugins: { legend: { labels: { color: "#716e84" } } } },
   });
 
   const lat = data.latency_ms || {};
@@ -106,7 +106,7 @@ function renderCharts(data) {
       labels: ["Avg", "P50", "P95", "P99"],
       datasets: [{ label: "Latency (ms)", data: [lat.avg, lat.p50, lat.p95, lat.p99], backgroundColor: "#6366f1" }],
     },
-    options: { plugins: { legend: { labels: { color: "#cbd5e1" } } }, scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } } },
+    options: { plugins: { legend: { labels: { color: "#716e84" } } }, scales: { x: { ticks: { color: "#858398" } }, y: { ticks: { color: "#858398" } } } },
   });
 
   if (charts.queues) charts.queues.destroy();
@@ -116,7 +116,7 @@ function renderCharts(data) {
       labels: ["Main Queue Backlog", "DLQ Backlog"],
       datasets: [{ label: "Messages", data: [data.summary.queue_backlog, data.summary.dlq_backlog], backgroundColor: ["#3b82f6", "#f43f5e"] }],
     },
-    options: { plugins: { legend: { labels: { color: "#cbd5e1" } } }, scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } } },
+    options: { plugins: { legend: { labels: { color: "#716e84" } } }, scales: { x: { ticks: { color: "#858398" } }, y: { ticks: { color: "#858398" } } } },
   });
 }
 
@@ -260,6 +260,12 @@ document.getElementById("prev-page").addEventListener("click", () => {
   if (currentPage > 1) loadEvents(currentPage - 1);
 });
 document.getElementById("next-page").addEventListener("click", () => loadEvents(currentPage + 1));
+document.getElementById("event-search").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    document.querySelector('[data-tab="events"]').click();
+    loadEvents(1).catch((err) => showError(`Event search failed: ${err.message}`));
+  }
+});
 
 refreshAll();
 setInterval(refreshAll, 8000);

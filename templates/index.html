@@ -6,6 +6,7 @@
   <title>APEX EventHub — Distributed Edge-to-Cloud Bus</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/css/dashboard.css" />
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
   <!-- Top Navbar -->
@@ -33,22 +34,32 @@
   </header>
 
   <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <div class="dashboard-topbar">
+      <div class="welcome-copy"><span class="welcome-mark">✣</span><p>Welcome back, Operator!</p></div>
+      <div class="topbar-actions">
+        <label class="global-search"><span aria-hidden="true">⌕</span><input id="event-search" type="search" placeholder="Search event or device" aria-label="Search events or devices" /><kbd>⌘ F</kbd></label>
+        <button class="create-button" onclick="runSimulation('normal')"><span aria-hidden="true">＋</span> Run simulation</button>
+        <form class="logout-form" method="post" action="/logout"><button class="logout-button" type="submit">Sign out</button></form>
+      </div>
+    </div>
+
     <!-- Error Banner -->
     <div id="error-banner" class="hidden p-4 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-200 text-sm"></div>
 
     <!-- Navigation Tabs -->
     <nav class="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
-      <button data-tab="overview" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white">Overview</button>
-      <button data-tab="events" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Event Explorer</button>
-      <button data-tab="devices" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Device Monitoring</button>
-      <button data-tab="performance" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Performance</button>
-      <button data-tab="audit" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Audit &amp; Failures</button>
+      <button data-tab="overview" aria-label="Overview" title="Overview" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white">Overview</button>
+      <button data-tab="events" aria-label="Event Explorer" title="Event Explorer" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Event Explorer</button>
+      <button data-tab="devices" aria-label="Device Monitoring" title="Device Monitoring" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Device Monitoring</button>
+      <button data-tab="performance" aria-label="Performance" title="Performance" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Performance</button>
+      <button data-tab="audit" aria-label="Audit and Failures" title="Audit &amp; Failures" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Audit &amp; Failures</button>
     </nav>
 
     <!-- TAB: OVERVIEW -->
     <section id="tab-overview" class="tab-panel space-y-6">
+      <div class="page-heading"><div><h1>EventHub Overview</h1><p>Monitor distributed telemetry and reconciliation activity.</p></div><div class="live-pill"><i></i> Live monitoring</div></div>
       <!-- Local Simulation Controls -->
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="simulation-panel bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-sm font-semibold text-white">Local Edge Simulation Controls</h2>
           <p class="text-xs text-slate-400">Trigger controlled local telemetry &amp; chaos scenarios (3 devices × 5 events)</p>
@@ -64,6 +75,7 @@
       </div>
 
       <!-- KPI Grid -->
+      <div class="kpi-carousel">
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4" id="kpi-grid">
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Total Received</p><p id="kpi-total" class="text-2xl font-bold mt-1">—</p></div>
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Processed In-Order</p><p id="kpi-processed" class="text-2xl font-bold text-emerald-400 mt-1">—</p></div>
@@ -77,6 +89,7 @@
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Processing Failures</p><p id="kpi-failures" class="text-2xl font-bold text-rose-300 mt-1">—</p></div>
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Avg Latency (ms)</p><p id="kpi-avg-lat" class="text-2xl font-bold mt-1">—</p></div>
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">P95 Latency (ms)</p><p id="kpi-p95-lat" class="text-2xl font-bold mt-1">—</p></div>
+      </div>
       </div>
 
       <!-- Overview Charts -->
@@ -96,7 +109,6 @@
     <section id="tab-events" class="tab-panel hidden space-y-4">
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap gap-3 items-center justify-between">
         <div class="flex flex-wrap gap-3">
-          <input id="event-search" type="text" placeholder="Search event_id or device_id..." class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-sm w-64 focus:outline-none focus:border-indigo-500" />
           <select id="event-outcome-filter" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-sm">
             <option value="">All Outcomes</option>
             <option value="PROCESSED">PROCESSED</option>

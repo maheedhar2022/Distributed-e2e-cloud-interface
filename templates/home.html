@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f8f7fc" />
+  <title>APEX EventHub — Edge Operations</title>
+  <link rel="stylesheet" href="/static/css/dashboard.css" />
+  <link rel="stylesheet" href="/static/css/auth.css" />
+</head>
+<body class="auth-page">
+  <header class="auth-nav">
+    <a class="brand-lockup" href="/" aria-label="APEX EventHub home"><span class="brand-mark">A</span><span>APEX <b>EventHub</b></span></a>
+    <div class="auth-nav-actions"><span class="env-chip">{{ app_env }} environment</span><a class="button-quiet" href="/login">Admin sign in</a></div>
+  </header>
+
+  <main class="home-main">
+    <section class="hero-section">
+      <div class="hero-copy">
+        <div class="eyebrow"><span></span> EDGE-TO-CLOUD EVENT OPERATIONS</div>
+        <h1>Reliable telemetry.<br /><em>Clear visibility.</em></h1>
+        <p class="hero-lede">APEX EventHub receives distributed edge events asynchronously, reconciles delivery issues, and gives your team a live view of every outcome.</p>
+        <div class="hero-actions">
+          <a class="button-primary" href="/login">Open the dashboard <span aria-hidden="true">→</span></a>
+          <a class="button-quiet" href="#capabilities">Explore capabilities</a>
+        </div>
+        <div class="hero-proof"><span class="proof-icon">✓</span><span>Schema checked</span><i></i><span class="proof-icon">↺</span><span>Duplicate aware</span><i></i><span class="proof-icon">◷</span><span>Async by design</span></div>
+      </div>
+      <div class="hero-visual" aria-label="EventHub event pipeline illustration">
+        <div class="visual-orbit orbit-one"></div><div class="visual-orbit orbit-two"></div>
+        <div class="flow-card edge-card"><span class="flow-icon edge-icon">⌁</span><div><b>Edge producers</b><small>Remote telemetry</small></div><span class="flow-status">LIVE</span></div>
+        <div class="flow-line line-a"></div><div class="flow-line line-b"></div><div class="flow-line line-c"></div>
+        <div class="hub-core"><div class="hub-core-inner"><span>A</span></div><b>APEX</b><small>EVENT HUB</small></div>
+        <div class="flow-card queue-card"><span class="flow-icon queue-icon">≋</span><div><b>Async queue</b><small>Durable delivery</small></div><span class="flow-status">READY</span></div>
+        <div class="flow-card cloud-card"><span class="flow-icon cloud-icon">▤</span><div><b>Cloud records</b><small>Auditable outcomes</small></div><span class="flow-status">SYNCED</span></div>
+        <div class="visual-caption"><span class="caption-dot"></span> ingestion pipeline operational</div>
+      </div>
+    </section>
+
+    <section id="capabilities" class="capabilities-section">
+      <div class="section-heading"><div><span class="eyebrow">BUILT FOR MESSY NETWORKS</span><h2>One place to follow every event.</h2></div><p>From the first schema check to the final reconciliation record.</p></div>
+      <div class="capability-grid">
+        <article class="capability-card"><span class="capability-icon icon-violet">⌘</span><h3>Contract validation</h3><p>Versioned event envelopes reject malformed payloads early and record why they failed.</p><span class="card-index">01</span></article>
+        <article class="capability-card"><span class="capability-icon icon-mint">↺</span><h3>Delivery reconciliation</h3><p>Duplicate, delayed, and out-of-order deliveries are tracked with clear outcomes.</p><span class="card-index">02</span></article>
+        <article class="capability-card"><span class="capability-icon icon-blue">◷</span><h3>Live operations view</h3><p>Explore event history, queue depth, device state, latency, and processing alerts.</p><span class="card-index">03</span></article>
+      </div>
+    </section>
+    <footer class="home-footer"><span>APEX EventHub</span><span>Distributed Edge-to-Cloud Event Ingestion</span><a href="/login">Admin access →</a></footer>
+  </main>
+</body>
+</html>
