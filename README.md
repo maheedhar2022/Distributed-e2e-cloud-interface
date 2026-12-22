@@ -48,7 +48,7 @@ The home page is available at `http://127.0.0.1:8000/`. Create a regular account
 
 ## Local accounts
 
-Starting with python run_local_stack.py saves local account records, including password hashes, in .local/accounts.sqlite3. Keep this private and outside version control. The API restores missing accounts when Moto starts. Devices, events and password reset links remain temporary. Cloud deployments continue to use DynamoDB alone.
+Starting with python run_local_stack.py saves local account records, including password hashes, in .local/accounts.sqlite3. Keep this private and outside version control. The API restores missing accounts and registered devices, including their credential hashes, status and last sequence, when Moto starts. Keep the same checkout and SQLite file. Event history, unowned simulator devices and password reset links remain temporary. Cloud deployments continue to use DynamoDB alone.
 
 ## Demonstrating event delivery
 
