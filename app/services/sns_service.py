@@ -42,18 +42,46 @@ class SNSAlertService:
         if last is not None and (now - last) < self.throttle_seconds:
             return {"published": False, "throttled": True, "dedupe_key": key}
 
+        now_iso = datetime.now(timezone.utc).isoformat()
         payload = {
             "alert_type": alert_type,
             "subject": subject,
             "message": message,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": now_iso,
             "details": details or {},
         }
+        email_lines = [
+            "APEX EventHub Alert",
+            "-------------------",
+            f"Summary : {subject}",
+            f"Type    : {alert_type}",
+            f"Time    : {now_iso}",
+            "",
+            message,
+        ]
+        if details:
+            email_lines.append("")
+            email_lines.append("Details:")
+            for k, v in details.items():
+                if k in ("subject", "message"):
+                    continue
+                email_lines.append(f"  - {k}: {v}")
+        email_body = "\n".join(email_lines)
+        json_payload = json.dumps(payload, ensure_ascii=False)
+        sns_message = json.dumps(
+            {
+                "default": json_payload,
+                "sqs": json_payload,
+                "email": email_body,
+            },
+            ensure_ascii=False,
+        )
         topic_arn = self.get_topic_arn()
         publish_kwargs: Dict[str, Any] = {
             "TopicArn": topic_arn,
             "Subject": subject[:100],
-            "Message": json.dumps(payload),
+            "MessageStructure": "json",
+            "Message": sns_message,
         }
         if owner_user_id:
             publish_kwargs["MessageAttributes"] = {
