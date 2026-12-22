@@ -59,6 +59,8 @@ class Settings:
 
     # Worker & Reconciliation Tuning
     delay_threshold_seconds: int = int(os.getenv("DELAY_THRESHOLD_SECONDS", "30"))
+    reconciliation_window_seconds: int = int(os.getenv("RECONCILIATION_WINDOW_SECONDS", "300"))
+    max_event_payload_bytes: int = int(os.getenv("MAX_EVENT_PAYLOAD_BYTES", "65536"))
     worker_poll_wait_seconds: int = int(os.getenv("WORKER_POLL_WAIT_SECONDS", "5"))
     worker_batch_size: int = int(os.getenv("WORKER_BATCH_SIZE", "10"))
     worker_poll_interval_seconds: float = float(os.getenv("WORKER_POLL_INTERVAL_SECONDS", "0.5"))

@@ -11,6 +11,23 @@
   <div class="card">{{ label }}<b data-stat="{{ key }}">&mdash;</b></div>
 {% endfor %}
 </div>
+<div class="analytics-grid">
+  <section class="card scenario-card">
+    <div class="row"><h2>Duplicate Handling</h2><span id="dup-rate-tag" class="tag">0%</span></div>
+    <dl class="kv" id="dup-stats"><div><dt>Duplicates</dt><dd>&mdash;</dd></div></dl>
+    <div class="sublist" id="dup-breakdown"></div>
+  </section>
+  <section class="card scenario-card">
+    <div class="row"><h2>Delayed &amp; Out-of-Order</h2><span id="gap-status-tag" class="tag good">0 open gaps</span></div>
+    <dl class="kv" id="delay-stats"><div><dt>Delayed</dt><dd>&mdash;</dd></div></dl>
+    <div class="sublist" id="gap-breakdown"></div>
+  </section>
+  <section class="card scenario-card">
+    <div class="row"><h2>Malformed Payloads</h2><span id="mal-rate-tag" class="tag">0%</span></div>
+    <dl class="kv" id="mal-stats"><div><dt>Rejected</dt><dd>&mdash;</dd></div></dl>
+    <div class="sublist" id="mal-breakdown"></div>
+  </section>
+</div>
 <section class="card">
   <div class="row"><h2>Event activity</h2><small>Last 15 active minutes &middot; UTC</small>
   <small class="end legend">Ingested</small><small class="legend green">Processed</small></div>
@@ -18,16 +35,30 @@
   <details><summary>Delivery issues, outcomes and queue latency</summary><div id="details"></div></details>
 </section>
 {% if app_env == 'local' %}
-<form class="row card" id="simulation">
-  <label for="scenario">Local simulation</label>
-  <select id="scenario">{% for value in scenarios %}<option value="{{ value }}">{{ value|replace('_',' ')|capitalize }}</option>{% endfor %}</select>
-  <button class="primary">Run simulation</button>
-  <small role="status" id="result"></small>
+<form class="card" id="simulation">
+  <div class="row">
+    <label for="scenario">Local simulation</label>
+    <select id="scenario">{% for value in scenarios %}<option value="{{ value }}">{{ value|replace('_',' ')|capitalize }}</option>{% endfor %}</select>
+    <button class="primary">Run simulation</button>
+    <small role="status" id="result"></small>
+  </div>
+  <details class="sim-options">
+    <summary>Failure injection &amp; concurrency options</summary>
+    <div class="sim-grid">
+      <label>Devices <input type="number" id="sim-devices" min="1" max="10" value="3"></label>
+      <label>Events / device <input type="number" id="sim-events" min="1" max="25" value="5"></label>
+      <label>Workers <input type="number" id="sim-workers" min="1" max="8" value="1"></label>
+      <label>Duplicate % <input type="number" id="sim-dup-rate" min="0" max="100" value="0"></label>
+      <label>Delayed % <input type="number" id="sim-delay-rate" min="0" max="100" value="0"></label>
+      <label>Out-of-order % <input type="number" id="sim-ooo-rate" min="0" max="100" value="0"></label>
+      <label>Malformed % <input type="number" id="sim-mal-rate" min="0" max="100" value="0"></label>
+    </div>
+  </details>
 </form>
 {% endif %}
 <section class="card">
 <nav class="row" aria-label="Monitoring">
-{% for tab in ['Events','Devices','Alerts','Audit log','Users','Reconciliation'] %}
+{% for tab in ['Events','Devices','Alerts','Audit log','Users','Reconciliation','Rejections'] %}
 <button data-view="{{ loop.index0 }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ tab }}</button>
 {% endfor %}
 </nav>
@@ -35,7 +66,7 @@
   <input type="search" id="query" placeholder="Search event or device ID" aria-label="Search event or device ID">
   <select id="outcome" aria-label="Filter by outcome or anomaly">
     <option value="">All outcomes</option>
-    {% for value in ['PROCESSED','DELAYED','OUT_OF_ORDER','GAP_DETECTED'] %}
+    {% for value in ['PROCESSED','DUPLICATE','DELAYED','OUT_OF_ORDER','GAP_DETECTED','GAP_FILLED','WINDOW_EXPIRED'] %}
     <option value="{{ value }}">{{ value|replace('_',' ')|capitalize }}</option>
     {% endfor %}
   </select>

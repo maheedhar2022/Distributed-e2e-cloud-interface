@@ -9,13 +9,22 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from flask import Blueprint, current_app, g, jsonify, request, session
-from pydantic import ValidationError
 from werkzeug.exceptions import BadRequest
 
 from app.auth.api_key import require_edge_api_key
-from app.schemas.events import EventEnvelope
+from app.schemas.json_schema import validate_event_payload
 
-SCENARIOS = ("mixed", "normal", "duplicates", "malformed", "delayed", "out_of_order", "network_outage")
+SCENARIOS = (
+    "mixed",
+    "simultaneous",
+    "normal",
+    "duplicates",
+    "concurrent_duplicates",
+    "malformed",
+    "delayed",
+    "out_of_order",
+    "network_outage",
+)
 
 logger = logging.getLogger(__name__)
 api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -62,6 +71,19 @@ def _int_arg(name: str, default: int, minimum: int, maximum: int) -> int:
     except (TypeError, ValueError) as exc:
         raise BadRequest(f"'{name}' must be an integer.") from exc
     return min(maximum, max(minimum, value))
+
+
+def _rate_arg(body: Dict[str, Any], name: str, default: float = 0.0) -> float:
+    if name not in body or body[name] in (None, ""):
+        return default
+    try:
+        val = float(body[name])
+    except (TypeError, ValueError) as exc:
+        raise BadRequest(f"'{name}' must be a number between 0 and 100.") from exc
+    # Accept either 0..1 fractions or 0..100 percentages transparently
+    if val > 1.0:
+        val = val / 100.0
+    return max(0.0, min(1.0, val))
 
 
 @api_bp.route("/health", methods=["GET"])
@@ -112,50 +134,145 @@ def ingest_event():
     s3 = ctx["s3"]
     repo = ctx["repo"]
     sqs = ctx["clients"].sqs
+    edge_owner_id = getattr(g, "edge_owner_user_id", None)
+
+    raw_bytes = request.get_data(cache=True) or b""
+    raw_size = len(raw_bytes)
+    if raw_size > settings.max_event_payload_bytes:
+        rejection_id = f"rej-{uuid.uuid4()}"
+        msg = f"Event payload ({raw_size} bytes) exceeds limit ({settings.max_event_payload_bytes} bytes)."
+        s3_uri = s3.archive_rejected_event(
+            rejection_id,
+            {"preview": raw_bytes[:512].decode("utf-8", errors="replace"), "payload_bytes": raw_size, "truncated": True},
+            f"OVERSIZED_PAYLOAD: {msg}",
+        )
+        repo.record_rejection(
+            rejection_id=rejection_id,
+            failure_class="OVERSIZED_PAYLOAD",
+            message=msg,
+            http_status=413,
+            s3_uri=s3_uri,
+            validator="size_limit",
+            errors=[
+                {
+                    "validator": "size_limit",
+                    "category": "OVERSIZED_PAYLOAD",
+                    "field": "$root",
+                    "rule": "max_bytes",
+                    "message": msg,
+                }
+            ],
+            payload_bytes=raw_size,
+            owner_user_id=edge_owner_id,
+        )
+        return (
+            jsonify(
+                {
+                    "error": "Payload Too Large",
+                    "failure_class": "OVERSIZED_PAYLOAD",
+                    "failure_classes": ["OVERSIZED_PAYLOAD"],
+                    "validator": "size_limit",
+                    "message": msg,
+                    "rejection_id": rejection_id,
+                    "max_bytes": settings.max_event_payload_bytes,
+                }
+            ),
+            413,
+        )
 
     raw_body = request.get_json(silent=True)
     if not isinstance(raw_body, dict):
         rejection_id = f"rej-{uuid.uuid4()}"
-        s3.archive_rejected_event(
-            rejection_id,
-            request.get_data(as_text=True),
-            "Invalid or non-object JSON payload",
+        raw_text = raw_bytes.decode("utf-8", errors="replace")
+        reason = "Request body is not a valid JSON object."
+        s3_uri = s3.archive_rejected_event(rejection_id, raw_text[:2048], f"INVALID_JSON: {reason}")
+        repo.record_rejection(
+            rejection_id=rejection_id,
+            failure_class="INVALID_JSON",
+            message="Invalid or non-object JSON payload rejected",
+            http_status=400,
+            s3_uri=s3_uri,
+            validator="json_parser",
+            errors=[
+                {
+                    "validator": "json_parser",
+                    "category": "INVALID_JSON",
+                    "field": "$root",
+                    "rule": "json_object",
+                    "message": reason,
+                }
+            ],
+            payload_bytes=raw_size,
+            owner_user_id=edge_owner_id,
         )
-        repo.record_audit_log(
-            category="INGESTION",
-            action="REJECTED_MALFORMED",
-            message="Invalid JSON payload rejected",
-            details={"rejection_id": rejection_id},
-        )
-        return jsonify({"error": "Bad Request", "message": "Request body must be a JSON object."}), 400
-
-    try:
-        event = EventEnvelope.model_validate(raw_body)
-    except ValidationError as exc:
-        rejection_id = f"rej-{uuid.uuid4()}"
-        err_details = json.loads(exc.json(include_url=False))
-        s3.archive_rejected_event(rejection_id, raw_body, json.dumps(err_details))
-        repo.record_audit_log(
-            category="INGESTION",
-            action="REJECTED_MALFORMED",
-            message="Schema validation failed",
-            event_id=str(raw_body.get("event_id", "")) or None,
-            device_id=str(raw_body.get("device_id", "")) or None,
-            details={"rejection_id": rejection_id, "errors": err_details, "user_id": getattr(g, "edge_owner_user_id", None)},
-        )
-        edge_owner_id = getattr(g, "edge_owner_user_id", None)
         if edge_owner_id:
-            repo.record_notification(edge_owner_id, "event_rejected", f"Event {raw_body.get('event_id', 'unknown')} was rejected by schema validation.", event_id=str(raw_body.get("event_id", "")) or None)
+            repo.record_notification(edge_owner_id, "event_rejected", "An invalid JSON payload was rejected.")
         return (
             jsonify(
                 {
-                    "error": "Validation Error",
+                    "error": "Bad Request",
+                    "failure_class": "INVALID_JSON",
+                    "failure_classes": ["INVALID_JSON"],
+                    "validator": "json_parser",
+                    "rejection_id": rejection_id,
+                    "message": "Request body must be a JSON object.",
+                }
+            ),
+            400,
+        )
+
+    event, failure_report = validate_event_payload(
+        raw_body,
+        max_payload_bytes=settings.max_event_payload_bytes,
+        raw_size_bytes=raw_size,
+    )
+    if failure_report is not None or event is None:
+        rejection_id = f"rej-{uuid.uuid4()}"
+        report = failure_report or {"failure_class": "INVALID_VALUE_RANGE", "failure_classes": ["INVALID_VALUE_RANGE"], "validator": "json_schema+pydantic", "errors": []}
+        failure_class = report["failure_class"]
+        err_details = report.get("errors", [])
+        http_status = 413 if failure_class == "OVERSIZED_PAYLOAD" else 422
+        s3_uri = s3.archive_rejected_event(
+            rejection_id,
+            raw_body if http_status != 413 else {"payload_bytes": raw_size, "truncated": True},
+            json.dumps(report),
+        )
+        safe_event_id = str(raw_body.get("event_id", ""))[:128] or None
+        safe_device_id = str(raw_body.get("device_id", ""))[:64] or None
+        repo.record_rejection(
+            rejection_id=rejection_id,
+            failure_class=failure_class,
+            failure_classes=report.get("failure_classes", [failure_class]),
+            message=f"Schema validation failed ({failure_class})",
+            http_status=http_status,
+            s3_uri=s3_uri,
+            event_id=safe_event_id,
+            device_id=safe_device_id,
+            validator=report.get("validator", "json_schema+pydantic"),
+            errors=err_details,
+            payload_bytes=raw_size,
+            owner_user_id=edge_owner_id,
+        )
+        if edge_owner_id:
+            repo.record_notification(
+                edge_owner_id,
+                "event_rejected",
+                f"Event {raw_body.get('event_id', 'unknown')} was rejected ({failure_class}).",
+                event_id=safe_event_id,
+            )
+        return (
+            jsonify(
+                {
+                    "error": "Payload Too Large" if http_status == 413 else "Validation Error",
+                    "failure_class": failure_class,
+                    "failure_classes": report.get("failure_classes", [failure_class]),
+                    "validator": report.get("validator", "json_schema+pydantic"),
                     "message": "Event payload failed schema validation.",
                     "rejection_id": rejection_id,
                     "details": err_details,
                 }
             ),
-            422,
+            http_status,
         )
 
     # Enrich with ingestion timestamp for end-to-end latency calculation
@@ -163,7 +280,6 @@ def ingest_event():
     envelope_dict["metadata"] = dict(envelope_dict.get("metadata") or {})
     envelope_dict["metadata"].pop("_owner_user_id", None)
     envelope_dict["metadata"]["source"] = "edge"
-    edge_owner_id = getattr(g, "edge_owner_user_id", None)
     if edge_owner_id:
         envelope_dict["metadata"]["_owner_user_id"] = edge_owner_id
     envelope_dict["metadata"]["_ingested_at"] = datetime.now(timezone.utc).isoformat()
@@ -207,12 +323,16 @@ def list_events():
     if device_id:
         events = [e for e in events if e.get("device_id") == device_id]
     if outcome:
-        events = [
-            e
-            for e in events
-            if (e.get("reconciliation_outcome") or e.get("status", "")).upper() == outcome
-            or outcome in [a.upper() for a in e.get("anomalies", [])]
-        ]
+        if outcome == "DUPLICATE":
+            events = [e for e in events if int(e.get("duplicate_count", 0) or 0) > 0]
+        else:
+            events = [
+                e
+                for e in events
+                if (e.get("reconciliation_outcome") or e.get("status", "")).upper() == outcome
+                or (e.get("reconciliation_status") or "").upper() == outcome
+                or outcome in [a.upper() for a in e.get("anomalies", [])]
+            ]
     if query:
         events = [
             e
@@ -267,6 +387,22 @@ def list_reconciliations():
     repo = _ctx()["repo"]
     limit = _int_arg("limit", 100, 1, 500)
     return jsonify({"items": repo.list_reconciliations(limit=limit)})
+
+
+@api_bp.route("/rejections", methods=["GET"])
+@_admin_required
+def list_rejections():
+    repo = _ctx()["repo"]
+    limit = _int_arg("limit", 100, 1, 500)
+    failure_class = request.args.get("failure_class", "").strip().upper()
+    items = repo.list_rejections(limit=500)
+    if failure_class:
+        items = [
+            item
+            for item in items
+            if str((item.get("details") or {}).get("failure_class", "")).upper() == failure_class
+        ]
+    return jsonify({"items": items[:limit], "total": len(items)})
 
 
 @api_bp.route("/audit-logs", methods=["GET"])
@@ -349,11 +485,45 @@ def get_stats():
     primary_counts = Counter(r.get("outcome", "PROCESSED") for r in reconciliations)
     # Anomaly flags (can overlap on a single event, reported separately)
     anomaly_counts = Counter()
+    window_counts = Counter()
+    dup_by_device: Counter = Counter()
+    dup_by_event: Counter = Counter()
+    payload_drifts_prevented = 0
+    delay_values: List[float] = []
+
     for r in reconciliations:
         for a in r.get("anomalies", []):
             anomaly_counts[a] += 1
+        ws = r.get("window_status")
+        if ws:
+            window_counts[ws] += 1
+        elif r.get("is_delayed"):
+            window_counts["LATE_WITHIN_WINDOW"] += 1
+        else:
+            window_counts["ON_TIME"] += 1
 
-    malformed_count = sum(1 for a in audits if a.get("action") == "REJECTED_MALFORMED")
+        if r.get("outcome") == "DUPLICATE":
+            if r.get("device_id"):
+                dup_by_device[r["device_id"]] += 1
+            if r.get("event_id"):
+                dup_by_event[r["event_id"]] += 1
+            if r.get("payload_changed"):
+                payload_drifts_prevented += 1
+        if r.get("delay_seconds") is not None:
+            delay_values.append(float(r["delay_seconds"]))
+
+    # Malformed rejection classification breakdown
+    rejection_audits = [a for a in audits if a.get("action") == "REJECTED_MALFORMED"]
+    malformed_count = len(rejection_audits)
+    rejection_by_class: Counter = Counter()
+    rejection_by_validator: Counter = Counter()
+    for a in rejection_audits:
+        details = a.get("details") or {}
+        fc = str(details.get("failure_class") or "UNCLASSIFIED")
+        rejection_by_class[fc] += 1
+        validator = str(details.get("validator") or "unknown")
+        rejection_by_validator[validator] += 1
+
     failed_attempts = sum(
         1 for att in attempts if "FAIL" in att.get("status", "") or "CRASH" in att.get("status", "")
     )
@@ -405,18 +575,54 @@ def get_stats():
 
     total_unique_events = len(events)
     total_reconciliations = len(reconciliations)
+    total_received = total_reconciliations + malformed_count
+    duplicate_count = primary_counts.get("DUPLICATE", 0)
+    delayed_count = anomaly_counts.get("DELAYED", 0)
+    ooo_count = anomaly_counts.get("OUT_OF_ORDER", 0)
+    gaps_detected = anomaly_counts.get("GAP_DETECTED", 0)
+    gaps_filled = anomaly_counts.get("GAP_FILLED", 0)
+
+    open_gaps = sum(len(d.get("missing_sequences") or []) for d in devices)
+    devices_with_gaps = [
+        {
+            "device_id": d.get("device_id"),
+            "missing_sequences": d.get("missing_sequences") or [],
+            "last_sequence": d.get("last_sequence"),
+            "reconciliation_status": d.get("reconciliation_status") or ("GAP_OPEN" if d.get("missing_sequences") else "HEALTHY"),
+        }
+        for d in devices
+        if d.get("missing_sequences")
+    ]
+
+    dup_rate_pct = round((duplicate_count / total_reconciliations) * 100.0, 2) if total_reconciliations else 0.0
+    malformed_rate_pct = round((malformed_count / total_received) * 100.0, 2) if total_received else 0.0
+    avg_delay = round(sum(delay_values) / len(delay_values), 2) if delay_values else 0.0
+    max_delay = round(max(delay_values), 2) if delay_values else 0.0
+    window_sec = max(settings.delay_threshold_seconds, settings.reconciliation_window_seconds)
 
     return jsonify(
         {
             "summary": {
-                "total_received": total_reconciliations + malformed_count,
+                "total_received": total_received,
                 "unique_events_stored": total_unique_events,
                 "processed_in_order": primary_counts.get("PROCESSED", 0),
-                "duplicates": primary_counts.get("DUPLICATE", 0),
+                "duplicates": duplicate_count,
+                "duplicate_rate_pct": dup_rate_pct,
+                "unique_duplicated_events": len(dup_by_event),
+                "payload_drifts_prevented": payload_drifts_prevented,
                 "malformed": malformed_count,
-                "delayed": anomaly_counts.get("DELAYED", 0),
-                "out_of_order": anomaly_counts.get("OUT_OF_ORDER", 0),
-                "gaps_detected": anomaly_counts.get("GAP_DETECTED", 0),
+                "malformed_rate_pct": malformed_rate_pct,
+                "delayed": delayed_count,
+                "out_of_order": ooo_count,
+                "gaps_detected": gaps_detected,
+                "gaps_filled": gaps_filled,
+                "open_sequence_gaps": open_gaps,
+                "within_window": window_counts.get("LATE_WITHIN_WINDOW", 0),
+                "outside_window": window_counts.get("EXPIRED_WINDOW", 0),
+                "avg_delay_seconds": avg_delay,
+                "max_delay_seconds": max_delay,
+                "delay_threshold_seconds": settings.delay_threshold_seconds,
+                "reconciliation_window_seconds": window_sec,
                 "processing_failures": failed_attempts,
                 "queue_backlog": queue_backlog,
                 "dlq_backlog": dlq_backlog,
@@ -430,10 +636,43 @@ def get_stats():
             },
             "outcome_distribution": {
                 "PROCESSED": primary_counts.get("PROCESSED", 0),
-                "DUPLICATE": primary_counts.get("DUPLICATE", 0),
+                "DUPLICATE": duplicate_count,
                 "DELAYED": primary_counts.get("DELAYED", 0),
                 "OUT_OF_ORDER": primary_counts.get("OUT_OF_ORDER", 0),
                 "MALFORMED": malformed_count,
+            },
+            "duplicates": {
+                "total_duplicates": duplicate_count,
+                "duplicate_rate_pct": dup_rate_pct,
+                "unique_duplicated_events": len(dup_by_event),
+                "payload_drifts_prevented": payload_drifts_prevented,
+                "by_device": [
+                    {"device_id": dev, "count": cnt} for dev, cnt in dup_by_device.most_common(10)
+                ],
+                "top_events": [
+                    {"event_id": eid, "count": cnt} for eid, cnt in dup_by_event.most_common(10)
+                ],
+            },
+            "delay_and_ordering": {
+                "delayed_events": delayed_count,
+                "out_of_order_events": ooo_count,
+                "gaps_detected": gaps_detected,
+                "gaps_filled": gaps_filled,
+                "open_sequence_gaps": open_gaps,
+                "on_time": window_counts.get("ON_TIME", 0),
+                "within_window": window_counts.get("LATE_WITHIN_WINDOW", 0),
+                "outside_window": window_counts.get("EXPIRED_WINDOW", 0),
+                "avg_delay_seconds": avg_delay,
+                "max_delay_seconds": max_delay,
+                "delay_threshold_seconds": settings.delay_threshold_seconds,
+                "reconciliation_window_seconds": window_sec,
+                "devices_with_gaps": devices_with_gaps[:10],
+            },
+            "malformed": {
+                "total_rejected": malformed_count,
+                "rejection_rate_pct": malformed_rate_pct,
+                "by_failure_class": dict(rejection_by_class.most_common()),
+                "by_validator": dict(rejection_by_validator.most_common()),
             },
             "time_series": time_series,
         }
@@ -465,8 +704,17 @@ def trigger_local_simulation():
     try:
         devices = min(10, max(1, int(body.get("devices", 3))))
         events_per_device = min(25, max(1, int(body.get("events_per_device", 5))))
+        concurrent_duplicates = min(10, max(0, int(body.get("concurrent_duplicates", 0))))
+        workers = min(8, max(1, int(body.get("workers", 1))))
+        delay_min_sec = max(1, min(3600, int(body.get("delay_min_sec", 45))))
+        delay_max_sec = max(delay_min_sec, min(3600, int(body.get("delay_max_sec", 180))))
     except (TypeError, ValueError):
-        return jsonify({"error": "Bad Request", "message": "devices and events_per_device must be integers."}), 400
+        return jsonify({"error": "Bad Request", "message": "Simulation counts and delays must be integers."}), 400
+
+    duplicate_rate = _rate_arg(body, "duplicate_rate", 0.0)
+    delay_rate = _rate_arg(body, "delay_rate", 0.0)
+    out_of_order_rate = _rate_arg(body, "out_of_order_rate", 0.0)
+    malformed_rate = _rate_arg(body, "malformed_rate", 0.0)
 
     from simulators.edge_simulator import EdgeDeviceSimulator, SimulatorConfig
 
@@ -478,6 +726,14 @@ def trigger_local_simulation():
         events_per_device=events_per_device,
         rate_per_sec=0,
         scenario="normal" if scenario == "network_outage" else scenario,
+        duplicate_rate=duplicate_rate,
+        delay_rate=delay_rate,
+        out_of_order_rate=out_of_order_rate,
+        malformed_rate=malformed_rate,
+        delay_min_sec=delay_min_sec,
+        delay_max_sec=delay_max_sec,
+        concurrent_duplicates=concurrent_duplicates,
+        workers=workers,
     )
     sim = EdgeDeviceSimulator(cfg, sleep_fn=lambda _: None)
     result = sim.run(simulate_outage=scenario == "network_outage")

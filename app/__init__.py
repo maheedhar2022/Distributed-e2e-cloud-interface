@@ -104,6 +104,54 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     @app.errorhandler(413)
     def _payload_too_large(_err):
+        if request.path == "/api/v1/events":
+            rejection_id = f"rej-{uuid.uuid4()}"
+            ext = app.extensions["apex"]
+            payload_bytes = request.content_length
+            max_bytes = settings.max_content_length
+            msg = f"Request exceeds size limit ({max_bytes} bytes)."
+            s3_uri = None
+            try:
+                s3_uri = ext["s3"].archive_rejected_event(
+                    rejection_id,
+                    {"content_length": payload_bytes, "truncated": True},
+                    f"OVERSIZED_PAYLOAD: {msg}",
+                )
+            except Exception:
+                logger.warning("Failed to archive oversized payload to S3", exc_info=True)
+            try:
+                ext["repo"].record_rejection(
+                    rejection_id=rejection_id,
+                    failure_class="OVERSIZED_PAYLOAD",
+                    message=msg,
+                    http_status=413,
+                    s3_uri=s3_uri,
+                    validator="http_content_length",
+                    errors=[
+                        {
+                            "validator": "http_content_length",
+                            "category": "OVERSIZED_PAYLOAD",
+                            "field": "$root",
+                            "rule": "max_content_length",
+                            "message": msg,
+                        }
+                    ],
+                    payload_bytes=payload_bytes,
+                )
+            except Exception:
+                logger.warning("Failed to persist oversized payload rejection audit", exc_info=True)
+            return (
+                jsonify(
+                    {
+                        "error": "Payload Too Large",
+                        "failure_class": "OVERSIZED_PAYLOAD",
+                        "rejection_id": rejection_id,
+                        "message": msg,
+                        "max_bytes": max_bytes,
+                    }
+                ),
+                413,
+            )
         return jsonify({"error": "Payload Too Large", "message": "Request exceeds size limit."}), 413
 
     @app.errorhandler(400)

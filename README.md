@@ -4,11 +4,13 @@
 
 ## Key Capabilities
 
-- **Versioned Event Contract (`v1.0`):** Strict Pydantic validation with UTC timestamps, device IDs, sequence numbers, and typed sensor payloads.
-- **Edge Device Simulators:** Multi-device simulation with persistent local buffering, exponential backoff + jitter, duplicate injection, malformed payloads, delayed delivery, out-of-order sequences, and network outage recovery.
+- **Versioned Event Contract (`v1.0`) — Dual Validation:** Strict JSON Schema Draft 2020-12 **and** Pydantic v2 validation with UTC timestamp normalization, payload size enforcement (`MAX_EVENT_PAYLOAD_BYTES` / `MAX_CONTENT_LENGTH`), and canonical failure classification (`INVALID_JSON`, `OVERSIZED_PAYLOAD`, `UNSUPPORTED_SCHEMA_VERSION`, `MISSING_FIELD`, `INVALID_TIMESTAMP`, `INVALID_TYPE`, `UNEXPECTED_FIELD`, `INVALID_VALUE_RANGE`).
+- **Duplicate Payload Handling & Idempotency:** Atomic DynamoDB conditional writes (`attribute_not_exists(event_id)`) guarantee exactly-once record creation even under concurrent retries. Tracks `duplicate_count`, `last_duplicate_at`, payload drift prevention (`payload_changed`), per-device duplicate counters, and full audit records (`DUPLICATE_DETECTED`).
+- **Delayed & Out-of-Order Reconciliation:** Compares event timestamps against ingestion timestamps, classifies delivery against configurable delay threshold (`DELAY_THRESHOLD_SECONDS=30`) and reconciliation window (`RECONCILIATION_WINDOW_SECONDS=300`) as `ON_TIME`, `LATE_WITHIN_WINDOW`, or `EXPIRED_WINDOW` without losing valid data. Detects sequence gaps (`GAP_DETECTED`), prevents older events from overwriting newer device state, tracks gap closures (`GAP_FILLED` / `SEQUENCE_GAP_FILLED`), and uses optimistic concurrency retries on device state updates.
+- **Malformed Payload Handling:** Safely rejects invalid JSON, missing fields, incorrect data types, invalid timestamps, unsupported schema versions, unexpected fields, invalid value ranges, and oversized payloads (HTTP `400`/`413`/`422`). Persists rejection metadata in DynamoDB (`apex-audit-logs`), archives rejected payloads to S3, and exposes `/api/v1/rejections`.
+- **Edge Device Simulators:** Multi-device simulation with SQLite offline buffering, exponential backoff + jitter, concurrent duplicate bursts (`concurrent_duplicates`), configurable failure injection percentages (`--duplicate-rate`, `--delay-rate`, `--out-of-order-rate`, `--malformed-rate`), simultaneous failure simulation (`simultaneous`), 10 malformed variants (including raw broken JSON & oversized payloads), and network outage recovery.
 - **Asynchronous Ingestion API:** Flask REST API returning `HTTP 202 Accepted` only after durable SQS enqueue, with API-key auth (`X-API-Key`), request IDs, and structured JSON logging.
-- **Reconciliation Engine:** Background SQS worker performing idempotent DynamoDB conditional writes, out-of-order protection, sequence gap detection, delayed event tagging, DLQ redrive handling, S3 archival, and throttled SNS alerting.
-- **APEX EventHub Dashboard:** Real-time monitoring UI built with Tailwind CSS, Chart.js, and vanilla JavaScript.
+- **APEX EventHub Dashboard:** Real-time monitoring UI with dedicated analytics panels for Duplicate Handling, Delayed & Out-of-Order Handling, and Malformed Payloads, a Rejections tab, device reconciliation status, failure-injection simulation controls, and event detail inspection.
 - **Cloud-Ready:** Environment-driven switch between local Moto Server emulation and real AWS (EC2 + IAM Role + CloudWatch).
 
 ## Quick Start (Local Python Mode)
@@ -35,17 +37,88 @@ python run_worker.py
 # http://127.0.0.1:8000
 ```
 
+Or launch the full local stack in one command:
+
+```powershell
+python run_local_stack.py
+```
+
 The home page is available at `http://127.0.0.1:8000/`. Create a regular account at `/register`. Administrators can expand **Administrator sign in** on `/login` and enter the `ADMIN_API_KEY` from `.env` (default local value: `apex-admin-key-local`), or create an email/password administrator with `python -m infra.create_admin`. Set a private `ADMIN_API_KEY` and `SECRET_KEY` before using a cloud deployment.
 
-## Documentation
+## Edge Simulator Usage
 
-- [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)
-- [ARCHITECTURE.md](ARCHITECTURE.md)
-- [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)
-- [ENVIRONMENT_SETUP.md](ENVIRONMENT_SETUP.md)
-- [AWS_DEPLOYMENT_GUIDE.md](AWS_DEPLOYMENT_GUIDE.md)
-- [PROGRESS.md](PROGRESS.md)
+```powershell
+# Simultaneous duplicate, delayed, out-of-order, and malformed injection
+python simulators/edge_simulator.py --devices 3 --events-per-device 10 --scenario simultaneous --duplicate-rate 0.25 --delay-rate 0.25 --out-of-order-rate 0.2 --malformed-rate 0.2
 
-## Local accounts
+# Concurrent duplicate burst from multiple simulated edge clients
+python simulators/edge_simulator.py --devices 2 --events-per-device 5 --scenario concurrent_duplicates --concurrent-duplicates 4 --workers 4
 
-Starting with python run_local_stack.py saves local account records, including password hashes, in .local/accounts.sqlite3. Keep this private and outside version control. The API restores missing accounts when Moto starts. Devices, events and password reset links remain temporary. Cloud deployments continue to use DynamoDB alone.
+# Network outage simulation with offline buffer flush
+python simulators/edge_simulator.py --scenario network_outage --flush-buffer
+```
+
+## Key API Endpoints
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `GET /api/v1/health` | Public | Health check for SQS, DynamoDB, and S3 |
+| `POST /api/v1/events` | `X-API-Key` | Ingest event (dual JSON Schema + Pydantic validation, `202` after SQS enqueue) |
+| `GET /api/v1/events` | Session / Admin | List events with `outcome` (`PROCESSED`, `DUPLICATE`, `DELAYED`, `OUT_OF_ORDER`, `GAP_DETECTED`, `GAP_FILLED`, `WINDOW_EXPIRED`), `device_id`, and `q` filters |
+| `GET /api/v1/events/<event_id>` | Session / Admin | Inspect event record, duplicate count, delay metadata, and processing attempts |
+| `GET /api/v1/devices` | Session / Admin | List devices with reconciliation status, open gaps, and duplicate/delay/OOO counters |
+| `GET /api/v1/reconciliations` | Admin | List reconciliation outcomes, event vs ingestion timestamps, window status, and gap events |
+| `GET /api/v1/rejections` | Admin | List classified malformed payload rejections (`?failure_class=...`) |
+| `GET /api/v1/stats` | Admin | Real-time summary, latency percentiles, and `duplicates`, `delay_and_ordering`, and `malformed` analytics |
+| `POST /api/v1/simulate` | Admin (local only) | Trigger simulator scenarios with configurable failure injection rates and concurrency |
+
+## Configuration
+
+Additional environment variables (see `.env.example`):
+
+- `DELAY_THRESHOLD_SECONDS` (default: `30`) — threshold after which events are flagged `DELAYED`
+- `RECONCILIATION_WINDOW_SECONDS` (default: `300`) — window distinguishing `LATE_WITHIN_WINDOW` from `EXPIRED_WINDOW` (events outside the window are still persisted without data loss)
+- `MAX_EVENT_PAYLOAD_BYTES` (default: `65536`) — per-event JSON payload cap classified as `OVERSIZED_PAYLOAD` (`HTTP 413`)
+- `MAX_CONTENT_LENGTH` (default: `1048576`) — Flask HTTP request size cap (`HTTP 413`, logged and audited)
+
+## Testing & Benchmarks
+
+```powershell
+# Run automated unit and integration tests
+pytest -v
+
+# Run local end-to-end benchmark (worker outage recovery, simultaneous chaos, concurrent duplicates, Locust)
+python benchmarks/run_local_e2e_benchmark.py
+```
+
+Latest benchmark output is saved to `benchmarks/results/benchmark_summary.json` and exported to S3 under `benchmarks/`.
+
+## Local Accounts
+
+Starting with `python run_local_stack.py` saves local account records, including password hashes, in `.local/accounts.sqlite3`. Keep this private and outside version control. The API restores missing accounts when Moto starts. Devices, events, and password reset links remain temporary. Cloud deployments continue to use DynamoDB alone.
+
+## Contributors
+
+Thanks to everyone who has contributed to **APEX EventHub**:
+
+| Contributor | Role / GitHub |
+|---|---|
+| **Maheedhar Panguluri** | [@maheedhar2022](https://github.com/maheedhar2022) |
+| **Purajit Mahapatra** | [@purajitmahapatra92](https://github.com/purajitmahapatra92) |
+
+<a href="https://github.com/maheedhar2022/Distributed-e2e-cloud-interface/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=maheedhar2022/Distributed-e2e-cloud-interface" alt="Contributors" />
+</a>
+
+## GitHub Star Tracker
+
+![GitHub Repo stars](https://img.shields.io/github/stars/maheedhar2022/Distributed-e2e-cloud-interface?style=for-the-badge&logo=github)
+![GitHub forks](https://img.shields.io/github/forks/maheedhar2022/Distributed-e2e-cloud-interface?style=for-the-badge&logo=github)
+
+<a href="https://star-history.com/#maheedhar2022/Distributed-e2e-cloud-interface&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=maheedhar2022/Distributed-e2e-cloud-interface&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=maheedhar2022/Distributed-e2e-cloud-interface&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=maheedhar2022/Distributed-e2e-cloud-interface&type=Date" />
+  </picture>
+</a>

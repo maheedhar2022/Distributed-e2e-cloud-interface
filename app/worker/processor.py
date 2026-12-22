@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 
 from app.config import Settings, get_settings
 from app.logging_config import configure_logging
-from app.reconciliation.engine import ReconciliationEngine
+from app.reconciliation.engine import PayloadValidationError, ReconciliationEngine
 from app.services.aws_clients import AWSClientBundle
 from app.services.ddb_service import DynamoDBRepository
 from app.services.s3_service import S3ArchiveService
@@ -106,7 +106,14 @@ class SQSWorker:
                     action="PROCESSING_FAILED",
                     message=str(exc),
                     event_id=event_id,
-                    details={"receive_count": receive_count},
+                    details={
+                        "receive_count": receive_count,
+                        **(
+                            {"failure_class": exc.failure_report.get("failure_class"), "errors": exc.failure_report.get("errors")}
+                            if isinstance(exc, PayloadValidationError)
+                            else {}
+                        ),
+                    },
                 )
                 if receive_count >= 2:
                     self.sns.publish_alert(

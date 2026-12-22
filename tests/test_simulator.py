@@ -1,7 +1,11 @@
 from unittest.mock import MagicMock
-import requests
 
-from simulators.edge_simulator import EdgeDeviceSimulator, SimulatorConfig
+from simulators.edge_simulator import (
+    EdgeDeviceSimulator,
+    MALFORMED_VARIANTS,
+    RAW_BODY_KEY,
+    SimulatorConfig,
+)
 
 
 def test_offline_buffer_preserves_event_id_and_flushes(tmp_path):
@@ -47,4 +51,66 @@ def test_duplicate_scenario_reuses_event_id(tmp_path):
     sim = EdgeDeviceSimulator(cfg, sleep_fn=lambda _: None)
     events = sim.generate_scenario_events()
     ids = [e["event_id"] for e in events]
+    assert len(ids) > len(set(ids))
+
+
+def test_concurrent_duplicates_scenario_sends_burst(tmp_path):
+    mock_resp = MagicMock(status_code=202)
+    mock_post = MagicMock(return_value=mock_resp)
+    cfg = SimulatorConfig(
+        devices=1,
+        events_per_device=2,
+        rate_per_sec=0,
+        scenario="concurrent_duplicates",
+        concurrent_duplicates=3,
+        workers=3,
+        buffer_db_path=str(tmp_path / "cdup.db"),
+    )
+    sim = EdgeDeviceSimulator(cfg, post_fn=mock_post, sleep_fn=lambda _: None)
+    result = sim.run()
+    assert result["total"] == 6
+    assert result["accepted"] == 6
+    assert result["workers"] == 3
+
+
+def test_malformed_variants_and_raw_json_sending(tmp_path):
+    cfg = SimulatorConfig(
+        devices=1,
+        events_per_device=2,
+        rate_per_sec=0,
+        scenario="malformed",
+        buffer_db_path=str(tmp_path / "mal.db"),
+    )
+    mock_resp = MagicMock(status_code=400)
+    mock_resp.json.return_value = {"failure_class": "INVALID_JSON"}
+    mock_post = MagicMock(return_value=mock_resp)
+    sim = EdgeDeviceSimulator(cfg, post_fn=mock_post, sleep_fn=lambda _: None)
+
+    for variant in MALFORMED_VARIANTS:
+        sample = sim.build_malformed_event("edge-test-01", variant=variant)
+        assert isinstance(sample, dict)
+        if variant == "invalid_json":
+            assert RAW_BODY_KEY in sample
+            res = sim.send_with_retry(sample)
+            assert res["status"] == "rejected"
+            assert res["failure_class"] == "INVALID_JSON"
+            assert "data" in mock_post.call_args.kwargs
+
+
+def test_simultaneous_and_custom_rates(tmp_path):
+    cfg = SimulatorConfig(
+        devices=2,
+        events_per_device=10,
+        rate_per_sec=0,
+        scenario="simultaneous",
+        duplicate_rate=1.0,
+        delay_rate=1.0,
+        out_of_order_rate=0.0,
+        malformed_rate=0.0,
+        buffer_db_path=str(tmp_path / "sim.db"),
+    )
+    sim = EdgeDeviceSimulator(cfg, sleep_fn=lambda _: None)
+    events = sim.generate_scenario_events()
+    ids = [e["event_id"] for e in events]
+    assert len(events) == 40  # 20 originals + 20 duplicates
     assert len(ids) > len(set(ids))

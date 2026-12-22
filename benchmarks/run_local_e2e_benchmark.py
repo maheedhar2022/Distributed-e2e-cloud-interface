@@ -141,14 +141,43 @@ def main() -> None:
         outage = probe(settings, start_worker)
         baseline = probe(settings)
 
-        print("4. Running Edge Device Simulator (mixed scenario: 3 devices x 10 events)...")
+        print("4. Running Edge Device Simulator (simultaneous duplicate + delayed + malformed + OOO)...")
         sim_out = subprocess.check_output(
-            [VENV_PYTHON, str(ROOT / "simulators" / "edge_simulator.py"), "--devices", "3", "--events-per-device", "10", "--rate", "50", "--scenario", "mixed"],
+            [
+                VENV_PYTHON,
+                str(ROOT / "simulators" / "edge_simulator.py"),
+                "--devices", "3",
+                "--events-per-device", "10",
+                "--rate", "50",
+                "--scenario", "simultaneous",
+                "--duplicate-rate", "0.25",
+                "--delay-rate", "0.25",
+                "--out-of-order-rate", "0.2",
+                "--malformed-rate", "0.2",
+            ],
             env=env,
             text=True,
         )
         sim_summary = json.loads(sim_out)
-        print(f"   Simulator result: {sim_summary}")
+        print(f"   Simultaneous simulator result: {sim_summary}")
+
+        print("4b. Running concurrent duplicate burst (2 devices x 3 events x 4 concurrent copies)...")
+        cdup_out = subprocess.check_output(
+            [
+                VENV_PYTHON,
+                str(ROOT / "simulators" / "edge_simulator.py"),
+                "--devices", "2",
+                "--events-per-device", "3",
+                "--rate", "0",
+                "--scenario", "concurrent_duplicates",
+                "--concurrent-duplicates", "4",
+                "--workers", "4",
+            ],
+            env=env,
+            text=True,
+        )
+        cdup_summary = json.loads(cdup_out)
+        print(f"   Concurrent duplicate result: {cdup_summary}")
 
         print("5. Running Locust benchmark (10 users, spawn rate 5/s, 10s duration)...")
         csv_prefix = str(RESULTS_DIR / "locust_run")
@@ -191,7 +220,8 @@ def main() -> None:
             "worker_unavailable_probe": outage,
             "online_probe": baseline,
             "workload": {"locust_users": 10, "spawn_rate": 5, "duration_sec": 10},
-            "simulator_mixed_run": sim_summary,
+            "simulator_simultaneous_run": sim_summary,
+            "simulator_concurrent_duplicates_run": cdup_summary,
             "system_stats_after_drain": final_stats,
             "locust_http_stats": locust_stats,
         }
