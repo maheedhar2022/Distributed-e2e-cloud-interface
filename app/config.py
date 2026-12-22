@@ -25,6 +25,7 @@ class Settings:
         ]
     )
     admin_api_key: str = os.getenv("ADMIN_API_KEY", "apex-admin-key-local")
+    admin_email: str = os.getenv("ADMIN_EMAIL", "")
 
     # AWS / Moto Configuration
     aws_region: str = os.getenv("AWS_REGION", "us-east-1")
@@ -44,6 +45,16 @@ class Settings:
     ddb_attempts_table: str = os.getenv("DDB_ATTEMPTS_TABLE", "apex-processing-attempts")
     ddb_reconciliations_table: str = os.getenv("DDB_RECONCILIATIONS_TABLE", "apex-reconciliations")
     ddb_audit_table: str = os.getenv("DDB_AUDIT_TABLE", "apex-audit-logs")
+    ddb_users_table: str = os.getenv("DDB_USERS_TABLE", "apex-users")
+    ddb_notifications_table: str = os.getenv("DDB_NOTIFICATIONS_TABLE", "apex-notifications")
+
+    # Optional outbound email used by account recovery.
+    smtp_host: Optional[str] = os.getenv("SMTP_HOST") or None
+    smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
+    smtp_username: Optional[str] = os.getenv("SMTP_USERNAME") or None
+    smtp_password: Optional[str] = os.getenv("SMTP_PASSWORD") or None
+    smtp_sender: Optional[str] = os.getenv("SMTP_SENDER") or None
+    support_email: Optional[str] = os.getenv("SUPPORT_EMAIL") or None
 
     # Worker & Reconciliation Tuning
     delay_threshold_seconds: int = int(os.getenv("DELAY_THRESHOLD_SECONDS", "30"))
@@ -83,6 +94,10 @@ class Settings:
             if self.aws_access_key_id == "test" or self.aws_secret_access_key == "test":
                 raise RuntimeError(
                     "SAFETY GUARD: Dummy credentials cannot be used when APP_ENV != local."
+                )
+            if self.secret_key == "local-dev-secret-change-in-production" or self.admin_api_key == "apex-admin-key-local":
+                raise RuntimeError(
+                    "SAFETY GUARD: Cloud mode requires custom SECRET_KEY and ADMIN_API_KEY values."
                 )
 
 

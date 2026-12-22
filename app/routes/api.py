@@ -2,11 +2,13 @@ import json
 import logging
 import math
 import uuid
+import hmac
+from functools import wraps
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
-from flask import Blueprint, current_app, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request, session
 from pydantic import ValidationError
 from werkzeug.exceptions import BadRequest
 
@@ -19,6 +21,21 @@ api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
 def _ctx() -> Dict[str, Any]:
     return current_app.extensions["apex"]
+
+
+def _admin_required(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        settings = _ctx()["settings"]
+        supplied_key = request.headers.get("X-Admin-API-Key", "")
+        if session.get("user_role") != "admin" and not (supplied_key and hmac.compare_digest(supplied_key, settings.admin_api_key)):
+            return jsonify({"error": "Forbidden", "message": "Administrator access is required."}), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def _owner_id() -> str | None:
+    return None if session.get("user_role") == "admin" else session.get("user_id")
 
 
 def _percentile(sorted_vals: List[float], pct: float) -> float:
@@ -116,8 +133,11 @@ def ingest_event():
             message="Schema validation failed",
             event_id=str(raw_body.get("event_id", "")) or None,
             device_id=str(raw_body.get("device_id", "")) or None,
-            details={"rejection_id": rejection_id, "errors": err_details},
+            details={"rejection_id": rejection_id, "errors": err_details, "user_id": getattr(g, "edge_owner_user_id", None)},
         )
+        edge_owner_id = getattr(g, "edge_owner_user_id", None)
+        if edge_owner_id:
+            repo.record_notification(edge_owner_id, "event_rejected", f"Event {raw_body.get('event_id', 'unknown')} was rejected by schema validation.", event_id=str(raw_body.get("event_id", "")) or None)
         return (
             jsonify(
                 {
@@ -133,6 +153,11 @@ def ingest_event():
     # Enrich with ingestion timestamp for end-to-end latency calculation
     envelope_dict = event.model_dump(mode="json")
     envelope_dict["metadata"] = dict(envelope_dict.get("metadata") or {})
+    envelope_dict["metadata"].pop("_owner_user_id", None)
+    envelope_dict["metadata"]["source"] = "edge"
+    edge_owner_id = getattr(g, "edge_owner_user_id", None)
+    if edge_owner_id:
+        envelope_dict["metadata"]["_owner_user_id"] = edge_owner_id
     envelope_dict["metadata"]["_ingested_at"] = datetime.now(timezone.utc).isoformat()
     envelope_dict["metadata"]["_request_id"] = getattr(g, "request_id", None)
 
@@ -170,7 +195,7 @@ def list_events():
     page = _int_arg("page", 1, 1, 2**31 - 1)
     page_size = _int_arg("page_size", 25, 1, 100)
 
-    events = repo.list_events(limit=500)
+    events = repo.list_events(limit=500, owner_id=_owner_id())
     if device_id:
         events = [e for e in events if e.get("device_id") == device_id]
     if outcome:
@@ -202,7 +227,7 @@ def list_events():
 @api_bp.route("/events/<event_id>", methods=["GET"])
 def get_event_detail(event_id: str):
     repo = _ctx()["repo"]
-    event = repo.get_event(event_id)
+    event = repo.get_event(event_id, owner_id=_owner_id())
     if not event:
         return jsonify({"error": "Not Found", "message": f"Event {event_id} not found."}), 404
     attempts = repo.list_attempts(event_id=event_id)
@@ -212,20 +237,24 @@ def get_event_detail(event_id: str):
 @api_bp.route("/devices", methods=["GET"])
 def list_devices():
     repo = _ctx()["repo"]
-    return jsonify({"items": repo.list_devices()})
+    return jsonify({"items": repo.list_devices(owner_id=_owner_id())})
 
 
 @api_bp.route("/devices/<device_id>", methods=["GET"])
 def get_device_detail(device_id: str):
     repo = _ctx()["repo"]
     device = repo.get_device(device_id)
+    owner_id = _owner_id()
+    if device and owner_id and device.get("owner_user_id") != owner_id:
+        device = None
     if not device:
         return jsonify({"error": "Not Found", "message": f"Device {device_id} not found."}), 404
-    events = [e for e in repo.list_events(limit=500) if e.get("device_id") == device_id]
+    events = repo.list_events(limit=500, owner_id=owner_id, device_id=device_id)
     return jsonify({"device": device, "events": events[:50]})
 
 
 @api_bp.route("/reconciliations", methods=["GET"])
+@_admin_required
 def list_reconciliations():
     repo = _ctx()["repo"]
     limit = _int_arg("limit", 100, 1, 500)
@@ -233,6 +262,7 @@ def list_reconciliations():
 
 
 @api_bp.route("/audit-logs", methods=["GET"])
+@_admin_required
 def list_audit_logs():
     repo = _ctx()["repo"]
     limit = _int_arg("limit", 100, 1, 200)
@@ -245,6 +275,7 @@ def list_audit_logs():
 
 
 @api_bp.route("/queues", methods=["GET"])
+@_admin_required
 def get_queue_metrics():
     ctx = _ctx()
     settings = ctx["settings"]
@@ -293,6 +324,7 @@ def get_queue_metrics():
 
 
 @api_bp.route("/stats", methods=["GET"])
+@_admin_required
 def get_stats():
     ctx = _ctx()
     repo = ctx["repo"]
@@ -401,6 +433,7 @@ def get_stats():
 
 
 @api_bp.route("/benchmarks", methods=["GET"])
+@_admin_required
 def list_benchmarks():
     s3 = _ctx()["s3"]
     reports = s3.list_reports(prefix="benchmarks/")

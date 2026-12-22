@@ -123,6 +123,7 @@ main > nav {
 .tab-btn[data-tab="devices"]::before { content: "♙"; }
 .tab-btn[data-tab="performance"]::before { content: "◷"; }
 .tab-btn[data-tab="audit"]::before { content: "▧"; }
+.tab-btn[data-tab="users"]::before { content: "♙"; }
 .tab-btn:hover { color: var(--violet) !important; background: #f4f1ff !important; }
 .tab-btn.bg-indigo-600 { color: #fff !important; background: var(--violet) !important; box-shadow: 0 7px 16px rgba(96,68,223,.22) !important; }
 

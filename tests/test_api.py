@@ -1,4 +1,5 @@
 from app import create_app
+from app.auth.accounts import new_user
 from app.schemas.examples import VALID_EVENT_EXAMPLE
 
 
@@ -72,6 +73,11 @@ def test_dashboard_and_stats_endpoints(aws_env):
     app = create_app(aws_env["settings"])
     client = app.test_client()
     assert client.get("/").status_code == 200
+    assert client.get("/dashboard").status_code == 302
+    admin = new_user("Test Admin", "test-admin@example.test", "StrongPassword123", role="admin")
+    app.extensions["apex"]["repo"].create_user(admin)
+    assert client.post("/login", data={"email": admin["email"], "password": "StrongPassword123"}).status_code == 302
+    assert client.get("/dashboard").status_code == 200
     assert client.get("/api/v1/stats").status_code == 200
     assert client.get("/api/v1/devices").status_code == 200
     assert client.get("/api/v1/queues").status_code == 200

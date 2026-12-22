@@ -1,5 +1,6 @@
 let currentPage = 1;
 let charts = {};
+const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 function showError(msg) {
   const el = document.getElementById("error-banner");
@@ -221,6 +222,19 @@ async function loadAuditAndQueues() {
   }
 }
 
+async function loadAdminUsers() {
+  const data = await fetchJSON("/api/v1/admin/users");
+  document.getElementById("users-total").textContent = `${data.items.length} user(s)`;
+  const tbody = document.getElementById("admin-users-body");
+  tbody.innerHTML = data.items.length ? data.items.map((user) => `<tr><td class="px-4 py-3">${escapeHTML(user.name)}</td><td class="px-4 py-3">${escapeHTML(user.email)}</td><td class="px-4 py-3">${escapeHTML(user.role)}</td><td class="px-4 py-3">${escapeHTML(user.status)}</td><td class="px-4 py-3">${escapeHTML((user.created_at || "").slice(0, 10))}</td><td class="px-4 py-3"><button class="user-status-btn px-3 py-1 rounded-lg bg-slate-100 text-xs" data-user-id="${escapeHTML(user.user_id)}" data-status="${user.status === "active" ? "disabled" : "active"}">${user.status === "active" ? "Disable" : "Reactivate"}</button></td></tr>`).join("") : '<tr><td colspan="6" class="px-4 py-6 text-center text-slate-500">No user accounts have registered.</td></tr>';
+  tbody.querySelectorAll(".user-status-btn").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await fetchJSON(`/api/v1/admin/users/${encodeURIComponent(button.dataset.userId)}/status`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: button.dataset.status }) });
+      await loadAdminUsers();
+    } catch (err) { showError(`User update failed: ${err.message}`); }
+  }));
+}
+
 async function runSimulation(scenario) {
   try {
     showError("");
@@ -238,7 +252,7 @@ async function runSimulation(scenario) {
 async function refreshAll() {
   try {
     showError("");
-    await Promise.all([loadHealth(), loadStats(), loadEvents(currentPage), loadDevices(), loadAuditAndQueues()]);
+    await Promise.all([loadHealth(), loadStats(), loadEvents(currentPage), loadDevices(), loadAuditAndQueues(), loadAdminUsers()]);
   } catch (err) {
     showError(`Dashboard refresh error: ${err.message}`);
   }

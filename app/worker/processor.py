@@ -65,6 +65,14 @@ class SQSWorker:
                 # Delete ONLY after durable DynamoDB + S3 operations succeed
                 self.clients.sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=receipt)
                 processed += 1
+                owner_user_id = (body_dict.get("metadata") or {}).get("_owner_user_id")
+                if owner_user_id and result.get("outcome") == "DUPLICATE":
+                    self.repo.record_notification(
+                        owner_user_id,
+                        "event_completed",
+                        f"Duplicate event {result['event_id']} was safely ignored.",
+                        event_id=result["event_id"],
+                    )
                 logger.info(
                     "Processed event %s -> %s",
                     result["event_id"],
@@ -80,6 +88,14 @@ class SQSWorker:
                 event_id = body_dict.get("event_id", msg.get("MessageId", "unknown"))
                 logger.exception("Failed processing SQS message %s: %s", event_id, exc)
                 self.s3.archive_failed_event(event_id, body_dict or {"raw": msg["Body"]}, str(exc))
+                owner_user_id = (body_dict.get("metadata") or {}).get("_owner_user_id")
+                if owner_user_id:
+                    self.repo.record_notification(
+                        owner_user_id,
+                        "event_failed",
+                        f"Event {event_id} failed processing and will be retried or moved to the DLQ.",
+                        event_id=event_id,
+                    )
                 self.repo.record_audit_log(
                     category="WORKER_ERROR",
                     action="PROCESSING_FAILED",

@@ -16,7 +16,7 @@
         <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow">A</div>
         <div>
           <h1 class="text-lg font-semibold tracking-tight text-white">APEX EventHub</h1>
-          <p class="text-xs text-slate-400">Edge-to-Cloud Async Ingestion &amp; Reconciliation Bus</p>
+          <p class="text-xs text-slate-400">Device updates and results</p>
         </div>
       </div>
       <div class="flex items-center gap-3">
@@ -49,36 +49,37 @@
     <!-- Navigation Tabs -->
     <nav class="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
       <button data-tab="overview" aria-label="Overview" title="Overview" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white">Overview</button>
-      <button data-tab="events" aria-label="Event Explorer" title="Event Explorer" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Event Explorer</button>
-      <button data-tab="devices" aria-label="Device Monitoring" title="Device Monitoring" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Device Monitoring</button>
+      <button data-tab="events" aria-label="Events" title="Events" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Events</button>
+      <button data-tab="devices" aria-label="Devices" title="Devices" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Devices</button>
       <button data-tab="performance" aria-label="Performance" title="Performance" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Performance</button>
-      <button data-tab="audit" aria-label="Audit and Failures" title="Audit &amp; Failures" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Audit &amp; Failures</button>
+      <button data-tab="audit" aria-label="Activity and problems" title="Activity and problems" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Activity &amp; problems</button>
+      <button data-tab="users" aria-label="User Management" title="User Management" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Users</button>
     </nav>
 
     <!-- TAB: OVERVIEW -->
     <section id="tab-overview" class="tab-panel space-y-6">
-      <div class="page-heading"><div><h1>EventHub Overview</h1><p>Monitor distributed telemetry and reconciliation activity.</p></div><div class="live-pill"><i></i> Live monitoring</div></div>
+      <div class="page-heading"><div><h1>Service overview</h1><p>See incoming updates, device activity, and processing results.</p></div><div class="live-pill"><i></i> Live updates</div></div>
       <!-- Local Simulation Controls -->
       <div class="simulation-panel bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-sm font-semibold text-white">Local Edge Simulation Controls</h2>
-          <p class="text-xs text-slate-400">Trigger controlled local telemetry &amp; chaos scenarios (3 devices × 5 events)</p>
+          <h2 class="text-sm font-semibold text-white">Try sample updates</h2>
+          <p class="text-xs text-slate-400">Send sample messages to see how the service handles common cases.</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <button onclick="runSimulation('normal')" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-medium">Normal</button>
           <button onclick="runSimulation('duplicates')" class="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-xs font-medium">Duplicates</button>
           <button onclick="runSimulation('malformed')" class="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-medium">Malformed</button>
           <button onclick="runSimulation('delayed')" class="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-xs font-medium">Delayed</button>
-          <button onclick="runSimulation('out_of_order')" class="px-3 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-600 text-xs font-medium">Out-of-Order</button>
-          <button onclick="runSimulation('mixed')" class="px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-xs font-medium">Mixed Chaos</button>
+          <button onclick="runSimulation('out_of_order')" class="px-3 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-600 text-xs font-medium">Wrong order</button>
+          <button onclick="runSimulation('mixed')" class="px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-xs font-medium">A mix</button>
         </div>
       </div>
 
       <!-- KPI Grid -->
       <div class="kpi-carousel">
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4" id="kpi-grid">
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Total Received</p><p id="kpi-total" class="text-2xl font-bold mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Processed In-Order</p><p id="kpi-processed" class="text-2xl font-bold text-emerald-400 mt-1">—</p></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Updates received</p><p id="kpi-total" class="text-2xl font-bold mt-1">—</p></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Updates completed</p><p id="kpi-processed" class="text-2xl font-bold text-emerald-400 mt-1">—</p></div>
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Duplicates Blocked</p><p id="kpi-duplicates" class="text-2xl font-bold text-amber-400 mt-1">—</p></div>
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Malformed Rejected</p><p id="kpi-malformed" class="text-2xl font-bold text-rose-400 mt-1">—</p></div>
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Delayed Events</p><p id="kpi-delayed" class="text-2xl font-bold text-sky-400 mt-1">—</p></div>
@@ -189,6 +190,13 @@
           <h3 class="text-sm font-semibold mb-3">Recent Audit &amp; Reconciliation Logs</h3>
           <div id="audit-logs-list" class="space-y-2 text-xs text-slate-300 max-h-80 overflow-y-auto"></div>
         </div>
+      </div>
+    </section>
+
+    <section id="tab-users" class="tab-panel hidden space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="flex items-center justify-between gap-3 mb-4"><div><h2 class="text-base font-semibold">User management</h2><p class="text-xs text-slate-400 mt-1">Review account status and disable or reactivate accounts. Administrator roles are provisioned through the controlled CLI process.</p></div><span id="users-total" class="text-xs text-slate-400">— users</span></div>
+        <div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-slate-950/60 text-slate-400 text-xs uppercase"><tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Email</th><th class="px-4 py-3">Role</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Created</th><th class="px-4 py-3">Action</th></tr></thead><tbody id="admin-users-body" class="divide-y divide-slate-800"></tbody></table></div>
       </div>
     </section>
   </main>

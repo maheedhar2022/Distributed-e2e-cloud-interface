@@ -53,6 +53,7 @@ class ReconciliationEngine:
         latency_ms = max(0.0, (now - ingested_at).total_seconds() * 1000.0)
         delay_seconds = max(0.0, (ingested_at - event.timestamp).total_seconds())
         is_delayed = delay_seconds > self.settings.delay_threshold_seconds
+        owner_user_id = (event.metadata or {}).get("_owner_user_id")
 
         # 2. Deterministic S3 raw archival (safe under retries)
         s3_uri = self.s3.archive_raw_event(
@@ -60,13 +61,14 @@ class ReconciliationEngine:
         )
 
         if simulate_crash_before_commit:
-            self._record_attempt(event.event_id, attempt_id, receive_count, "FAILED_CRASH_BEFORE_COMMIT", now_iso, latency_ms)
+            self._record_attempt(event.event_id, attempt_id, receive_count, "FAILED_CRASH_BEFORE_COMMIT", now_iso, latency_ms, owner_user_id)
             raise RuntimeError("Simulated worker crash before DynamoDB commit")
 
         # 3. Conditional insert into apex-events (idempotency gate)
         event_record = to_ddb(
             {
                 "event_id": event.event_id,
+                "owner_user_id": (event.metadata or {}).get("_owner_user_id"),
                 "schema_version": event.schema_version,
                 "device_id": event.device_id,
                 "event_type": event.event_type,
@@ -93,7 +95,7 @@ class ReconciliationEngine:
             if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 # Duplicate delivery — preserve original record, log separate attempt & reconciliation
                 self._record_attempt(
-                    event.event_id, attempt_id, receive_count, "DUPLICATE", now_iso, latency_ms
+                    event.event_id, attempt_id, receive_count, "DUPLICATE", now_iso, latency_ms, owner_user_id
                 )
                 self._record_reconciliation(
                     event=event,
@@ -102,6 +104,7 @@ class ReconciliationEngine:
                     is_delayed=is_delayed,
                     delay_seconds=delay_seconds,
                     reconciled_at=now_iso,
+                    owner_user_id=owner_user_id,
                 )
                 self.repo.record_audit_log(
                     category="RECONCILIATION",
@@ -120,7 +123,7 @@ class ReconciliationEngine:
             raise
 
         if simulate_crash_after_commit:
-            self._record_attempt(event.event_id, attempt_id, receive_count, "CRASHED_AFTER_COMMIT", now_iso, latency_ms)
+            self._record_attempt(event.event_id, attempt_id, receive_count, "CRASHED_AFTER_COMMIT", now_iso, latency_ms, owner_user_id)
             raise RuntimeError("Simulated worker crash after DynamoDB commit (before SQS delete)")
 
         # 4. Reconcile sequence & update device state safely
@@ -148,7 +151,7 @@ class ReconciliationEngine:
             },
         )
 
-        self._record_attempt(event.event_id, attempt_id, receive_count, primary_outcome, now_iso, latency_ms)
+        self._record_attempt(event.event_id, attempt_id, receive_count, primary_outcome, now_iso, latency_ms, owner_user_id)
         self._record_reconciliation(
             event=event,
             outcome=primary_outcome,
@@ -157,6 +160,7 @@ class ReconciliationEngine:
             delay_seconds=delay_seconds,
             reconciled_at=now_iso,
             missing_sequences=missing_found,
+            owner_user_id=owner_user_id,
         )
 
         if seq_outcome in ("GAP_DETECTED", "OUT_OF_ORDER"):
@@ -166,6 +170,14 @@ class ReconciliationEngine:
                 message=f"Device {event.device_id} seq={event.sequence_number} triggered {seq_outcome}",
                 details={"event_id": event.event_id, "missing_sequences": missing_found},
                 dedupe_key=f"{seq_outcome}:{event.device_id}",
+            )
+
+        if owner_user_id:
+            self.repo.record_notification(
+                owner_user_id,
+                "reconciliation_warning" if seq_outcome in ("GAP_DETECTED", "OUT_OF_ORDER") else "event_completed",
+                f"Event {event.event_id} completed with outcome {primary_outcome}.",
+                event_id=event.event_id,
             )
 
         return {
@@ -277,11 +289,13 @@ class ReconciliationEngine:
         status: str,
         attempted_at: str,
         latency_ms: float,
+        owner_user_id: Optional[str] = None,
     ) -> None:
         self.repo.attempts_table.put_item(
             Item=to_ddb(
                 {
                     "event_id": event_id,
+                    "owner_user_id": owner_user_id,
                     "attempt_id": attempt_id,
                     "receive_count": receive_count,
                     "status": status,
@@ -300,12 +314,14 @@ class ReconciliationEngine:
         delay_seconds: float,
         reconciled_at: str,
         missing_sequences: Optional[List[int]] = None,
+        owner_user_id: Optional[str] = None,
     ) -> None:
         self.repo.reconciliations_table.put_item(
             Item=to_ddb(
                 {
                     "reconciliation_id": f"rec-{uuid.uuid4()}",
                     "event_id": event.event_id,
+                    "owner_user_id": owner_user_id,
                     "device_id": event.device_id,
                     "sequence_number": event.sequence_number,
                     "outcome": outcome,
