@@ -1,4 +1,7 @@
 import argparse
+import hashlib
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 import json
 import os
 import random
@@ -43,6 +46,8 @@ class SimulatorConfig:
     base_backoff_sec: float = 0.25
     max_backoff_sec: float = 4.0
     request_timeout_sec: float = 5.0
+    connect_timeout_sec: float = 3.0
+    device_id: Optional[str] = None
     # Configurable failure injection rates (0.0 to 1.0)
     duplicate_rate: float = 0.0
     delay_rate: float = 0.0
@@ -147,13 +152,45 @@ class EdgeDeviceSimulator:
     ) -> None:
         self.config = config
         self.buffer = PersistentLocalBuffer(config.buffer_db_path)
-        self.post_fn = post_fn or requests.post
+        self.session = requests.Session() if post_fn is None else None
+        self.post_fn = post_fn or self.session.post
         self.sleep_fn = sleep_fn
         self.sequences: Dict[str, int] = {}
         self.sent_history: List[Dict[str, Any]] = []
         self._client_id = config.client_id or f"sim-{uuid.uuid4().hex[:8]}"
+        self.retry_at = 0.0
+
+    def close(self):
+        if self.session is not None:
+            self.session.close()
+
+    def _post(self, url, data):
+        return self.post_fn(
+            url, **({"data": data[RAW_BODY_KEY]} if RAW_BODY_KEY in data else {"json": data}),
+            headers={"Content-Type": "application/json", "X-API-Key": self.config.api_key},
+            timeout=(self.config.connect_timeout_sec, self.config.request_timeout_sec),
+            allow_redirects=False,
+        )
+
+    def check_connection(self):
+        if not self.config.device_id:
+            raise ValueError("A registered device ID is required")
+        url = self.config.api_url.removesuffix("/events") + "/edge/check"
+        started = time.monotonic()
+        response = self._post(url, {"device_id": self.config.device_id})
+        if response.status_code != 200:
+            raise ValueError(f"Device connection refused (HTTP {response.status_code})")
+        data = response.json()
+        if not isinstance(data, dict) or data.get("status") != "connected" or data.get("device_id") != self.config.device_id:
+            raise ValueError("Unexpected device check response")
+        self.sequences[self.config.device_id] = int(data["last_sequence"])
+        return {"device_id": self.config.device_id, "status": "connected",
+                "last_sequence": self.sequences[self.config.device_id],
+                "round_trip_ms": round((time.monotonic() - started) * 1000, 1)}
 
     def device_ids(self) -> List[str]:
+        if self.config.device_id:
+            return [self.config.device_id]
         return [
             f"edge-{self.REGIONS[i % len(self.REGIONS)]}-{i + 1:02d}"
             for i in range(self.config.devices)
@@ -364,57 +401,41 @@ class EdgeDeviceSimulator:
 
     def send_with_retry(self, event: Dict[str, Any], simulate_outage: bool = False, *, replay: bool = False) -> Dict[str, Any]:
         """Transmit an event with exponential backoff + jitter; buffer locally on outage."""
-        headers = {
-            "Content-Type": "application/json",
-            "X-API-Key": self.config.api_key,
-        }
-        is_raw = RAW_BODY_KEY in event
-        attempt = 0
-        while attempt <= self.config.max_retries:
+        for attempt in range(self.config.max_retries + 1):
+            if simulate_outage or time.monotonic() < self.retry_at:
+                break
+            retry_after = 0
             try:
-                if simulate_outage:
-                    raise requests.ConnectionError("Simulated edge network interruption")
-
-                if is_raw:
-                    resp = self.post_fn(
-                        self.config.api_url,
-                        data=event[RAW_BODY_KEY],
-                        headers=headers,
-                        timeout=self.config.request_timeout_sec,
-                    )
-                else:
-                    resp = self.post_fn(
-                        self.config.api_url,
-                        json=event,
-                        headers=headers,
-                        timeout=self.config.request_timeout_sec,
-                    )
-                if resp.status_code in (200, 202):
-                    return {"status": "accepted", "http_status": resp.status_code, "event_id": event.get("event_id")}
-                if resp.status_code in (400, 413, 422):
-                    # Client validation error — do not retry malformed/oversized payload endlessly
-                    failure_class = None
+                resp = self._post(self.config.api_url, event)
+                code = resp.status_code
+                if code == 202:
+                    return {"status": "accepted", "http_status": code, "event_id": event.get("event_id")}
+                if code in (400, 413, 422):
                     try:
                         failure_class = resp.json().get("failure_class")
-                    except Exception:
-                        pass
-                    return {
-                        "status": "rejected",
-                        "http_status": resp.status_code,
-                        "failure_class": failure_class,
-                        "event_id": event.get("event_id"),
-                    }
-                if resp.status_code in (401, 403):
-                    return {"status": "unauthorized", "http_status": resp.status_code, "event_id": event.get("event_id")}
-                # 5xx or 429 -> retry
+                    except (ValueError, AttributeError):
+                        failure_class = None
+                    return {"status": "rejected", "http_status": code, "event_id": event.get("event_id"),
+                            "failure_class": failure_class}
+                if code in (401, 403):
+                    return {"status": "unauthorized", "http_status": code, "event_id": event.get("event_id")}
+                if code not in (408, 429) and code < 500:
+                    break
+                hint = resp.headers.get("Retry-After")
+                if isinstance(hint, str):
+                    try:
+                        retry_after = int(hint) if hint.isdigit() else parsedate_to_datetime(hint).timestamp() - time.time()
+                    except (ValueError, TypeError, OverflowError):
+                        retry_after = 0
             except requests.RequestException:
                 pass
-
-            attempt += 1
-            if attempt <= self.config.max_retries:
-                exp = min(self.config.max_backoff_sec, self.config.base_backoff_sec * (2 ** (attempt - 1)))
-                jitter = random.uniform(0.0, exp * 0.5)
-                self.sleep_fn(exp + jitter)
+            if retry_after > self.config.max_backoff_sec or attempt >= self.config.max_retries:
+                if retry_after > 0:
+                    self.retry_at = time.monotonic() + min(retry_after, 86400)
+                break
+            exp = self.config.base_backoff_sec * (2 ** attempt)
+            delay = min(self.config.max_backoff_sec, exp + random.uniform(0, exp * 0.5))
+            self.sleep_fn(max(delay, retry_after))
 
         # Persist to local offline buffer preserving exact event_id
         if not replay:
@@ -483,6 +504,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="APEX EventHub Distributed Edge Simulator")
     parser.add_argument("--api-url", default=os.getenv("APEX_API_URL", "http://127.0.0.1:8000/api/v1/events"))
     parser.add_argument("--api-key", default=os.getenv("APEX_EDGE_API_KEY", "apex-edge-key-01"))
+    parser.add_argument("--device-id", default=os.getenv("APEX_DEVICE_ID"), help="Use one portal device")
+    parser.add_argument("--check", action="store_true", help="Verify device credentials without sending events")
     parser.add_argument("--devices", type=int, default=3)
     parser.add_argument("--events-per-device", type=int, default=10)
     parser.add_argument("--rate", type=float, default=10.0)
@@ -511,10 +534,27 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=1, help="Concurrent sender threads simulating multiple edge clients")
     parser.add_argument("--flush-only", action="store_true", help="Retry buffered events without generating new ones")
     parser.add_argument("--flush-buffer", action="store_true", help="Flush offline buffer before exiting")
-    parser.add_argument("--buffer-db", default="simulators/buffers/edge_buffer.db")
+    parser.add_argument("--buffer-db")
     args = parser.parse_args()
 
+    endpoint = urlsplit(args.api_url)
+    local = endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
+    if not endpoint.hostname or endpoint.username or endpoint.query or endpoint.fragment or not endpoint.path.endswith("/events"):
+        parser.error("Use the full ingestion URL ending in /api/v1/events")
+    if endpoint.scheme != "https" and not (local and endpoint.scheme == "http"):
+        parser.error("Remote devices require an HTTPS endpoint")
+    if args.check and not args.device_id:
+        parser.error("--check requires --device-id or APEX_DEVICE_ID")
+    if args.device_id and args.api_key == "apex-edge-key-01":
+        parser.error("Set APEX_EDGE_API_KEY to the registered device key")
+    if not args.buffer_db:
+        args.buffer_db = "simulators/buffers/edge_buffer.db"
+        if args.device_id or not local:
+            scope = hashlib.sha256(f"{args.api_url}|{args.device_id}".encode()).hexdigest()[:20]
+            args.buffer_db = f"simulators/buffers/edge_{scope}.db"
+
     cfg = SimulatorConfig(
+        device_id=args.device_id,
         api_url=args.api_url,
         api_key=args.api_key,
         devices=args.devices,
@@ -531,14 +571,22 @@ def main() -> None:
         concurrent_duplicates=args.concurrent_duplicates,
         workers=args.workers,
     )
-    sim = EdgeDeviceSimulator(cfg)
-    if args.flush_only:
-        print(json.dumps(sim.flush_buffer(), indent=2))
-        return
-    result = sim.run(simulate_outage=(args.scenario == "network_outage"))
-    if args.flush_buffer:
-        result["flush"] = sim.flush_buffer()
-    print(json.dumps(result, indent=2))
+    with closing(EdgeDeviceSimulator(cfg)) as sim:
+        if args.device_id:
+            try:
+                check = sim.check_connection()
+            except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+                parser.error(f"Device check failed: {exc}")
+            if args.check:
+                print(json.dumps(check, indent=2))
+                return
+        if args.flush_only:
+            print(json.dumps(sim.flush_buffer(), indent=2))
+            return
+        result = sim.run(simulate_outage=(args.scenario == "network_outage"))
+        if args.flush_buffer:
+            result["flush"] = sim.flush_buffer()
+        print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

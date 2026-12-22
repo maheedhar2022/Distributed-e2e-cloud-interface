@@ -1,7 +1,46 @@
 const state = { devices: [], events: [], notifications: [] };
 const safe = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const notice = (message, error = false) => { const el = document.getElementById("portal-notice"); el.textContent = message; el.classList.remove("hidden", "error"); if (error) el.classList.add("error"); setTimeout(() => el.classList.add("hidden"), 5000); };
-async function api(path, options = {}) { const r = await fetch(path, { credentials: "same-origin", ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } }); const d = await r.json().catch(() => ({})); if (r.status === 401 && !path.endsWith("/password")) location.replace("/login"); if (!r.ok) throw Object.assign(new Error(d.message || d.error || `Request failed (${r.status})`), {response:d, status:r.status}); return d; }
+const connection = document.getElementById("connection");
+document.getElementById("ingest-address").textContent = new URL("/api/v1/events", location.origin).href;
+
+async function api(path, options = {}) {
+  const read = !options.method || options.method === "GET";
+  const signal = AbortSignal.timeout(read ? 8000 : 20000);
+  try {
+    const r = await fetch(path, {
+      credentials: "same-origin", cache: "no-store", ...options, signal,
+      headers: {"Content-Type":"application/json", ...options.headers}
+    });
+    if (r.status === 401 && !path.endsWith("/password")) location.replace("/login");
+    const d = await r.json();
+    if (!r.ok) throw Object.assign(new Error(d.message || d.error || "Request failed"), {response:d, status:r.status});
+    return d;
+  } catch (error) {
+    if (error.status) throw error;
+    connection.textContent = navigator.onLine ? "Check API" : "Offline";
+    const message = signal.aborted ? "API timed out." : "Could not reach EventHub.";
+    throw new Error(read ? message : message + " Check the result before retrying.");
+  }
+}
+
+async function checkConnection() {
+  if (connection.disabled) return;
+  connection.disabled = true;
+  connection.textContent = "Checking API...";
+  const start = performance.now();
+  try {
+    const ping = await api("/api/v1/portal/ping");
+    if (ping.status !== "online") throw Error();
+    connection.textContent = "API online / " + Math.round(performance.now() - start) + " ms";
+    connection.dataset.online = "true";
+  } catch {
+    connection.textContent = navigator.onLine ? "API unavailable" : "Offline";
+    connection.dataset.online = "false";
+  } finally { connection.disabled = false; }
+}
+connection.onclick = checkConnection;
+
 function openPanel(name) { document.querySelectorAll(".portal-panel").forEach((e) => e.classList.toggle("active", e.id === `portal-${name}`)); document.querySelectorAll(".portal-tab").forEach((e) => e.classList.toggle("active", e.dataset.panel === name)); if (name === "events") renderEvents(); }
 function badge(value) { const s = value || "PENDING", c = s === "PROCESSED" ? "ok" : ["DELAYED", "OUT_OF_ORDER", "GAP_DETECTED"].includes(s) ? "warn" : s === "FAILED" ? "fail" : ""; return `<span class="status-chip ${c}">${safe(s)}</span>`; }
 function renderEvents() {
@@ -45,7 +84,11 @@ function renderNotifications() {
   el.innerHTML = state.notifications.length ? state.notifications.map((n) => `<article class="notification-item${n.read ? " is-read" : ""}" style="${n.read ? "opacity:0.62;" : ""}"><i class="notification-dot" style="${n.read ? "background:#94a3b8;" : ""}"></i><div style="flex:1;"><p>${safe(n.message)}</p><time>${safe((n.created_at || "").replace("T", " ").slice(0, 19))} · ${safe(n.category)}${n.read ? " · Read" : ""}</time></div>${n.read ? "" : `<button type="button" class="text-action" data-read="${safe(n.notification_id)}">Mark read</button>`}</article>`).join("") : '<p class="empty-state">No notifications yet.</p>';
   el.querySelectorAll("[data-read]").forEach((b) => b.addEventListener("click", async () => { try { await api(`/api/v1/portal/notifications/${encodeURIComponent(b.dataset.read)}/read`, { method: "POST" }); await load(); } catch (e) { notice(e.message, true); } }));
 }
+let timer, failures = 0, loading = false, reloadRequested = false;
 async function load() {
+  if (loading) { reloadRequested = true; return; }
+  clearTimeout(timer);
+  loading = true;
   try {
     const [devices, events, notifications, activity] = await Promise.all([api("/api/v1/portal/devices"), api("/api/v1/portal/events?page=1&page_size=100"), api("/api/v1/portal/notifications"), api("/api/v1/portal/activity")]);
     state.devices = devices.items || []; state.events = events.items || []; state.notifications = notifications.items || [];
@@ -59,7 +102,19 @@ async function load() {
     });
     renderDevices(); renderEvents(); renderNotifications();
     document.getElementById("activity-list").innerHTML = activity.items?.length ? activity.items.slice(0, 12).map((a) => `<div class="activity-item"><span>${safe(a.action)} · ${safe(a.message)}</span><time>${safe((a.timestamp || "").replace("T", " ").slice(0, 19))}</time></div>`).join("") : '<p class="empty-state">Account activity will appear here.</p>';
-  } catch (e) { notice(e.message, true); }
+    if (failures || connection.dataset.online !== "true") checkConnection();
+    failures = 0;
+  } catch (error) {
+    if (!failures) notice(error.message, true);
+    connection.dataset.online = "false";
+    connection.textContent = "Refresh failed";
+    failures++;
+  } finally {
+    loading = false;
+    const delay = failures ? Math.min(60000, 3000 * 2 ** Math.min(failures - 1, 5)) : 12000;
+    if (!document.hidden) timer = setTimeout(load, reloadRequested ? 0 : delay);
+    reloadRequested = false;
+  }
 }
 document.querySelectorAll(".portal-tab").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.panel)));
 document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.open)));
@@ -68,4 +123,13 @@ document.getElementById("mark-all-read-btn")?.addEventListener("click", async ()
 document.getElementById("event-filter-btn").addEventListener("click", renderEvents); document.getElementById("portal-event-search").addEventListener("input", renderEvents);
 document.getElementById("profile-form").addEventListener("submit", async (e) => { e.preventDefault(); try { await api("/api/v1/portal/profile", { method: "PATCH", body: JSON.stringify({ name: document.getElementById("profile-name").value }) }); notice("Profile updated."); } catch (err) { notice(err.message, true); } });
 document.getElementById("password-form").addEventListener("submit", async (e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { await api("/api/v1/portal/password", { method: "POST", body: JSON.stringify({ current_password: f.get("current_password"), new_password: f.get("new_password") }) }); document.getElementById("password-form").reset(); notice("Password updated."); } catch (err) { notice(err.message, true); } });
-load(); setInterval(() => { if (!document.hidden) load(); }, 12000);
+window.addEventListener("offline", () => {
+  connection.dataset.online = "false";
+  connection.textContent = "Offline";
+});
+window.addEventListener("online", load);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) clearTimeout(timer);
+  else load();
+});
+load();

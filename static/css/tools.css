@@ -59,3 +59,11 @@ button.event-code{background:transparent;border:none;text-align:left;padding:5px
 .request-box pre{font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;background:#1c2031;color:#dff5f5;padding:14px;border-radius:10px}
 .simulator-explainer,.simulator-form{min-width:0}
 #delivery{font-weight:600}
+
+.portal-topbar #connection{margin-left:auto}
+.portal-topbar #connection+.theme{margin-left:10px}
+#connection[data-online=true]{background:#daf8ed;color:#095d47}
+#connection[data-online=false]{background:#ffecd5;color:#7e4607}
+.connection-guide{padding:16px;margin:16px 0;font-size:14px}
+.connection-guide summary{font-weight:600;cursor:pointer}
+.connection-guide code{display:block;padding:12px;background:#20213a;color:#eeeaff;border-radius:8px;overflow-wrap:anywhere}

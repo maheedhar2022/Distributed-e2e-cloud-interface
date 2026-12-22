@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+from contextlib import closing
 from pathlib import Path
 from threading import Lock
 import uuid
@@ -126,6 +127,25 @@ def health_check():
             "checks": checks,
         }
     ), status_code
+
+
+@api_bp.get("/portal/ping")
+def portal_ping():
+    """Check the signed-in API session without scanning event or queue tables."""
+    response = jsonify(status="online", timestamp=datetime.now(timezone.utc).isoformat())
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@api_bp.post("/edge/check")
+@require_edge_api_key
+def check_edge_connection():
+    """Authenticate a registered producer without enqueueing a message."""
+    if not g.edge_owner_user_id:
+        return jsonify(message="Use a registered device ID and its device key."), 403
+    return jsonify(status="connected", device_id=g.edge_device["device_id"],
+                   last_sequence=int(g.edge_device.get("last_sequence", 0)),
+                   schema_version="1.0", request_id=g.request_id)
 
 
 @api_bp.route("/events", methods=["POST"])
@@ -721,7 +741,8 @@ def trigger_local_simulation():
         return jsonify(message="Configure a local edge key first."), 503
     buffer_action = request.path.endswith("/buffer")
     if request.method in ("GET", "HEAD"):
-        return jsonify(remaining=_local_simulator(settings).buffer.count())
+        with closing(_local_simulator(settings)) as simulator:
+            return jsonify(remaining=simulator.buffer.count())
     body = request.get_json(silent=True) if request.get_data() else {}
     if not isinstance(body, dict):
         return jsonify(error="Bad Request", message="Request body must be a JSON object."), 400
@@ -757,6 +778,7 @@ def trigger_local_simulation():
 
     if not _simulation_lock.acquire(blocking=False):
         return jsonify(message="A simulation is already running."), 409
+    sim = None
     try:
         sim = _local_simulator(
             settings,
@@ -781,3 +803,5 @@ def trigger_local_simulation():
         return jsonify(scenario=scenario, result=result)
     finally:
         _simulation_lock.release()
+        if sim is not None:
+            sim.close()
