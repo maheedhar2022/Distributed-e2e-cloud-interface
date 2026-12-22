@@ -1,5 +1,6 @@
 import json
 import hashlib
+import hmac
 import logging
 import secrets
 import smtplib
@@ -455,9 +456,18 @@ def reset_password_page_post():
 def login_page():
     if session.get("user_id"):
         return redirect(url_for("dashboard" if session.get("user_role") == "admin" else "accounts.user_portal_page"))
+    if session.get("user_role") == "admin":
+        return redirect(url_for("dashboard"))
     error = None
     success = request.args.get("reset") == "success"
     if request.method == "POST":
+        admin_key = request.form.get("admin_key", "")
+        if admin_key and hmac.compare_digest(admin_key, _ctx()["settings"].admin_api_key):
+            session.clear()
+            session.update(user_id="admin-api-key", user_role="admin", user_email="")
+            session.permanent = True
+            _repo().record_audit_log("ADMIN", "LOGIN", "Administrator signed in with configured admin key")
+            return redirect(url_for("dashboard"))
         email = request.form.get("email", "")
         password = request.form.get("password", "")
         try:
@@ -471,8 +481,17 @@ def login_page():
             session.permanent = True
             _repo().record_audit_log("ACCOUNT", "LOGIN", "User signed in", details={"user_id": user["user_id"]})
             return redirect(url_for("dashboard" if user.get("role") == "admin" else "accounts.user_portal_page"))
-        error = "Email or password was not accepted."
+        error = "Administrator key was not accepted." if admin_key else "Email or password was not accepted."
     return render_template("login.html", error=error, reset_success=success)
+
+
+@account_bp.route("/logout", methods=["POST"])
+def logout_page():
+    user_id = session.get("user_id")
+    if user_id and user_id != "admin-api-key":
+        _repo().record_audit_log("ACCOUNT", "LOGOUT", "User signed out", details={"user_id": user_id})
+    session.clear()
+    return redirect(url_for("accounts.login_page"))
 
 
 @account_bp.route("/portal", methods=["GET"])

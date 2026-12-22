@@ -34,6 +34,7 @@
         <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required />
         <a class="forgot-inline" href="/forgot-password">Forgot password?</a>
         <button class="button-primary login-submit" type="submit">Continue <span aria-hidden="true">→</span></button>
+        <details class="admin-login"><summary>Administrator sign in</summary><label for="admin-key">Administrator key</label><input id="admin-key" name="admin_key" type="password" autocomplete="current-password" placeholder="Enter the configured admin key" /><button class="button-primary login-submit" type="submit">Open admin dashboard <span aria-hidden="true">→</span></button></details>
         <p class="login-footnote"><span>▣</span> Your session uses a protected, HTTP-only cookie.</p>
         <p class="login-register-prompt">New to EventHub? <a href="/register">Create an account</a></p>
       </form>

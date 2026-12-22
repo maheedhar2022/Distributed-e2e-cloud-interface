@@ -96,6 +96,24 @@ def test_admin_role_requires_controlled_account_and_can_manage_users(aws_env):
     assert "password_hash" not in users[0]
 
 
+def test_admin_key_sign_in_opens_dashboard_and_logout_clears_session(aws_env):
+    app = create_app(aws_env["settings"])
+    client = app.test_client()
+    denied = client.post("/login", data={"admin_key": "wrong-key"})
+    assert denied.status_code == 200
+    assert b"Administrator key was not accepted" in denied.data
+
+    signed_in = client.post("/login", data={"admin_key": aws_env["settings"].admin_api_key})
+    assert signed_in.status_code == 302
+    assert signed_in.headers["Location"].endswith("/dashboard")
+    assert client.get("/dashboard").status_code == 200
+
+    signed_out = client.post("/logout")
+    assert signed_out.status_code == 302
+    assert signed_out.headers["Location"].endswith("/login")
+    assert client.get("/dashboard").status_code == 302
+
+
 def test_portal_simulation_uses_queue_and_audits_invalid_payload(aws_env):
     app = create_app(aws_env["settings"])
     repo = app.extensions["apex"]["repo"]
