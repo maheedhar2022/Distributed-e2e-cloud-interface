@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -67,7 +68,7 @@ class PersistentLocalBuffer:
         self._init_db()
 
     def _init_db(self) -> None:
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS buffered_events (
@@ -83,7 +84,7 @@ class PersistentLocalBuffer:
             conn.commit()
 
     def enqueue(self, event: Dict[str, Any]) -> None:
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO buffered_events (event_id, device_id, payload_json, retry_count, created_at)
@@ -99,7 +100,7 @@ class PersistentLocalBuffer:
             conn.commit()
 
     def fetch_pending(self, limit: int = 50) -> List[Dict[str, Any]]:
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             rows = conn.execute(
                 "SELECT id, event_id, payload_json, retry_count FROM buffered_events ORDER BY id ASC LIMIT ?",
                 (limit,),
@@ -115,12 +116,12 @@ class PersistentLocalBuffer:
         ]
 
     def remove(self, row_id: int) -> None:
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute("DELETE FROM buffered_events WHERE id = ?", (row_id,))
             conn.commit()
 
     def increment_retry(self, row_id: int) -> None:
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 "UPDATE buffered_events SET retry_count = retry_count + 1 WHERE id = ?",
                 (row_id,),
@@ -128,7 +129,7 @@ class PersistentLocalBuffer:
             conn.commit()
 
     def count(self) -> int:
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             row = conn.execute("SELECT COUNT(*) FROM buffered_events").fetchone()
             return int(row[0]) if row else 0
 
@@ -361,7 +362,7 @@ class EdgeDeviceSimulator:
 
         return events
 
-    def send_with_retry(self, event: Dict[str, Any], simulate_outage: bool = False) -> Dict[str, Any]:
+    def send_with_retry(self, event: Dict[str, Any], simulate_outage: bool = False, *, replay: bool = False) -> Dict[str, Any]:
         """Transmit an event with exponential backoff + jitter; buffer locally on outage."""
         headers = {
             "Content-Type": "application/json",
@@ -416,14 +417,15 @@ class EdgeDeviceSimulator:
                 self.sleep_fn(exp + jitter)
 
         # Persist to local offline buffer preserving exact event_id
-        self.buffer.enqueue(event)
+        if not replay:
+            self.buffer.enqueue(event)
         return {"status": "buffered", "http_status": None, "event_id": event.get("event_id")}
 
     def flush_buffer(self) -> Dict[str, int]:
         """Drain buffered events after connectivity is restored."""
         stats = {"flushed": 0, "rejected": 0, "remaining": 0}
         for item in self.buffer.fetch_pending(limit=200):
-            result = self.send_with_retry(item["event"], simulate_outage=False)
+            result = self.send_with_retry(item["event"], replay=True)
             if result["status"] in ("accepted", "rejected"):
                 self.buffer.remove(item["row_id"])
                 if result["status"] == "accepted":
@@ -432,6 +434,8 @@ class EdgeDeviceSimulator:
                     stats["rejected"] += 1
             else:
                 self.buffer.increment_retry(item["row_id"])
+                # Preserve delivery order and avoid retrying an entire disconnected batch.
+                break
         stats["remaining"] = self.buffer.count()
         return stats
 
@@ -505,6 +509,7 @@ def main() -> None:
     parser.add_argument("--delay-max-sec", type=int, default=180)
     parser.add_argument("--concurrent-duplicates", type=int, default=0, help="Copies sent per event in concurrent_duplicates scenario")
     parser.add_argument("--workers", type=int, default=1, help="Concurrent sender threads simulating multiple edge clients")
+    parser.add_argument("--flush-only", action="store_true", help="Retry buffered events without generating new ones")
     parser.add_argument("--flush-buffer", action="store_true", help="Flush offline buffer before exiting")
     parser.add_argument("--buffer-db", default="simulators/buffers/edge_buffer.db")
     args = parser.parse_args()
@@ -527,6 +532,9 @@ def main() -> None:
         workers=args.workers,
     )
     sim = EdgeDeviceSimulator(cfg)
+    if args.flush_only:
+        print(json.dumps(sim.flush_buffer(), indent=2))
+        return
     result = sim.run(simulate_outage=(args.scenario == "network_outage"))
     if args.flush_buffer:
         result["flush"] = sim.flush_buffer()

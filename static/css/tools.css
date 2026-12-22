@@ -1,0 +1,61 @@
+.tools,.flow{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:14px 0;font-size:13px}
+.tools>span:first-child,.tools>small:first-child{margin-right:auto}
+.tool{border:1px solid #dad8e8;background:#fff;color:#493da1;font:600 13px system-ui;cursor:pointer;padding:9px 13px;border-radius:10px}
+.tool:disabled{opacity:.5;cursor:default}
+.portal-topbar .theme{margin-left:auto;margin-right:10px}
+.flowbox{padding:20px;margin:20px 0}
+.flowbox h3{font-size:15px;margin:0}
+.flowbox p,.simulator-explainer p{font:13px/1.6 system-ui;color:#615d73;overflow-wrap:anywhere}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));align-items:stretch}
+.flow>div{background:#f6f5fc;border:1px solid #ebe8fa;border-radius:12px;padding:14px;min-width:0}
+.flow small{color:#57546b;font:500 12px system-ui}
+.flow b{display:block;margin-top:5px;font:650 22px system-ui;overflow-wrap:anywhere;color:#4e40c3}
+.flow>div:last-child b{color:#a85a14}
+#bench button{margin:4px}
+.percentiles label{display:grid;grid-template-columns:38px 1fr 86px;gap:12px;align-items:center;font-size:13px;margin-bottom:8px}
+.percentiles meter{width:100%;height:18px}
+#personal-flow>div,#pipeline>div{position:relative}
+#personal-flow>div+div:before,#pipeline>div+div:before{content:"";position:absolute;top:50%;left:-12px;width:11px;height:2px;background:#b4a9ec}
+#dead article{background:#f8f7fb;padding:12px;border-radius:12px;overflow-wrap:anywhere}
+#dead article button{margin-left:auto}
+button.event-code{background:transparent;border:none;text-align:left;padding:5px 0;cursor:pointer;color:#5140bd;text-decoration:underline;text-underline-offset:3px}
+.trace{background:white;border:1px solid #e1dfee;border-radius:18px;color:#272441;padding:24px;width:min(580px,94vw);max-height:88vh;font:14px/1.5 system-ui;overflow-wrap:anywhere}
+.trace::backdrop{background:#17143480}
+.trace h2{margin:0 0 10px}
+.trace button{float:right}
+.trace ol{padding:0 0 0 17px;list-style:none;margin:22px 0}
+.trace li{position:relative;border-left:2px solid #dcd6ff;padding:0 0 18px 18px}
+.trace li:last-child{border:none;padding-bottom:0}
+.trace li:before{content:"";position:absolute;top:4px;left:-6px;background:#6251d9;border-radius:50%;width:10px;height:10px}
+.trace time{display:block;opacity:.72;font-size:12px}
+.trace summary{cursor:pointer;color:#5347bb}
+.trace pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.dark{color-scheme:dark}
+.dark body,.dark .portal-page{background:#111320;color:#f3f3ff}
+.dark :is(header,.portal-sidebar,.portal-card,.user-stats article,.device-card,.notification-item,.inline-form,.simulator-explainer,.card,.trace,.portal-topbar,.activity-card,.portal-search,.table-wrap,table,td,th,thead,#dead article){background:#1c2031;color:#edf0ff;border-color:#353b51}
+.dark :is(h1,h2,h3,h4,p,small,time,label,td,th,.portal-tab,.portal-brand,.brand,.metrics b,.user-stats b,.portal-section-heading p,.portal-card-heading p,.activity-item,.device-card-meta span,.device-card-meta b,.event-code,.text-action,summary,.trace summary,.flow small,.flow b,.portal-side-label,.portal-sidebar-foot){color:#daddf5!important}
+.dark :is(button,input,select,.flow>div,.tool,.portal-signout,.portal-secondary,.event-code,.tag:not(.good,.warn)){background:#292f47;color:#e8eaff;border-color:#424964}
+.dark :is(.primary,.portal-primary,.portal-tab.active,button[aria-pressed=true]:not(.theme)){background:#6251df;color:#fff}
+.dark a{color:#b4a8ff}
+.dark input::placeholder{color:#bdc1d9}
+@media(max-width:680px){
+ .portal-nav{overflow-x:auto;justify-content:flex-start}
+ .portal-tab{flex:1;min-width:54px}
+ .portal-topbar{flex-wrap:wrap;gap:8px}
+ .portal-topbar .theme{margin-right:0}
+ .tool{padding:8px;font-size:11px}
+ .flow{grid-template-columns:1fr 1fr}
+ .flowbox{padding:14px}
+ .tools{gap:6px}
+}
+
+.sensor-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:14px}
+.sensor-fields label{display:grid;gap:7px;min-width:0}
+.sensor-fields [hidden]{display:none}
+.sensor-fields input,#simulation input{padding:10px;background:transparent;color:inherit;border:1px solid #bbb8ce;border-radius:9px;min-width:0;width:100%}
+#simulation input{width:76px}
+.request-box{margin:16px 0;text-align:left;overflow-wrap:anywhere}
+.request-box summary{cursor:pointer;font-size:14px;font-weight:600;margin-bottom:10px}
+.request-box pre{font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;background:#1c2031;color:#dff5f5;padding:14px;border-radius:10px}
+.simulator-explainer,.simulator-form{min-width:0}
+#delivery{font-weight:600}

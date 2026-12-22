@@ -1,11 +1,20 @@
 {% extends "base.html" %}
-{% block assets %}<script defer src="/static/js/dashboard.js"></script>{% endblock %}
+{% block assets %}<link rel="stylesheet" href="/static/css/tools.css"><script defer src="/static/js/tools.js"></script><script defer src="/static/js/operations.js"></script><script defer src="/static/js/dashboard.js"></script>{% endblock %}
 {% block content %}
 <div class="row toolbar">
   <h1>Overview</h1><span id="health" class="tag">Checking system</span>
-  <small class="end" id="updated"></small><button id="refresh">Refresh</button>
+  <small class="end" id="updated"></small><button class="tool theme">Dark mode</button><button id="refresh">Refresh</button>
 </div>
 <div id="error" role="alert"></div>
+<section class="card">
+  <div class="row"><h2>Live pipeline</h2><small>Recent outcomes and current queue depth</small></div>
+  <div class="flow" id="pipeline"></div><div id="services" class="tools"></div>
+  <details id="performance"><summary>Benchmark results</summary><div id="bench"></div></details>
+  <details><summary>Dead-letter queue</summary>
+    <div class="tools"><button id="inspect">Inspect up to 10 messages</button><small>Inspection increments the receive count. Invalid events stay in the queue.</small></div>
+    <div id="dead-status" role="status"></div><div id="dead"></div>
+  </details>
+</section>
 <div class="metrics">
 {% for key,label in [('total_received','Received'),('unique_events_stored','Unique events'),('active_devices','Devices'),('queue_backlog','Queued')] %}
   <div class="card">{{ label }}<b data-stat="{{ key }}">&mdash;</b></div>
@@ -39,14 +48,16 @@
   <div class="row">
     <label for="scenario">Local simulation</label>
     <select id="scenario">{% for value in scenarios %}<option value="{{ value }}">{{ value|replace('_',' ')|capitalize }}</option>{% endfor %}</select>
-    <button class="primary">Run simulation</button>
+    <label>Devices <input type="number" id="sim-devices" min="1" max="10" value="3" required></label>
+    <label>Events per device <input type="number" id="sim-events" min="1" max="25" value="5" required></label>
+    <button class="primary" id="sim-run">Run simulation</button>
+    <button type="button" id="sim-flush" disabled>Retry buffered events</button>
+    <small id="buffer-size"></small>
     <small role="status" id="result"></small>
   </div>
   <details class="sim-options">
     <summary>Failure injection &amp; concurrency options</summary>
     <div class="sim-grid">
-      <label>Devices <input type="number" id="sim-devices" min="1" max="10" value="3"></label>
-      <label>Events / device <input type="number" id="sim-events" min="1" max="25" value="5"></label>
       <label>Workers <input type="number" id="sim-workers" min="1" max="8" value="1"></label>
       <label>Duplicate % <input type="number" id="sim-dup-rate" min="0" max="100" value="0"></label>
       <label>Delayed % <input type="number" id="sim-delay-rate" min="0" max="100" value="0"></label>
@@ -62,6 +73,7 @@
 <button data-view="{{ loop.index0 }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ tab }}</button>
 {% endfor %}
 </nav>
+<div class="tools"><small>Current table page</small><button data-export="csv">Export CSV</button><button data-export="json">Export JSON</button></div>
 <div id="filters" class="row">
   <input type="search" id="query" placeholder="Search event or device ID" aria-label="Search event or device ID">
   <select id="outcome" aria-label="Filter by outcome or anomaly">
@@ -75,5 +87,5 @@
 <div class="scroll" tabindex="0"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div>
 <div id="pages" class="row"><small id="count"></small><button class="end" id="prev" disabled>Previous</button><button id="next" disabled>Next</button></div>
 </section>
-<dialog aria-labelledby="detail-title"><form method="dialog" class="row"><h2 id="detail-title">Event details</h2><button class="end">Close</button></form><pre></pre></dialog>
+
 {% endblock %}

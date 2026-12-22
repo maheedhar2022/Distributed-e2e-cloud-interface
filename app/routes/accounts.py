@@ -271,6 +271,8 @@ def portal_submit_event_api():
     if not device or device.get("owner_user_id") != user["user_id"] or device.get("status") != "active":
         return jsonify({"error": "Forbidden", "message": "Choose one of your active devices."}), 403
     envelope = dict(body)
+    if envelope.get("metadata") is not None and not isinstance(envelope["metadata"], dict):
+        return _error("metadata must be a JSON object.")
     metadata = dict(envelope.get("metadata") or {})
     metadata.update({"_owner_user_id": user["user_id"], "source": "web_simulated"})
     envelope["metadata"] = metadata
@@ -312,10 +314,12 @@ def simulate_portal_event_api():
     user = _current_user()
     if not user:
         return jsonify({"error": "Unauthorized"}), 401
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _error("Simulation body must be a JSON object.")
     scenario = body.get("scenario", "normal")
     valid_scenarios = {"normal", "duplicates", "delayed", "out_of_order", "invalid"}
-    if scenario not in valid_scenarios:
+    if not isinstance(scenario, str) or scenario not in valid_scenarios:
         return _error("scenario must be normal, duplicates, delayed, out_of_order, or invalid.")
     repo = _repo()
     device_id = str(body.get("device_id", ""))
@@ -323,13 +327,18 @@ def simulate_portal_event_api():
     if not device or device.get("owner_user_id") != user["user_id"] or device.get("status") != "active":
         return jsonify({"error": "Forbidden", "message": "Choose one of your active devices."}), 403
     last_sequence = int(device.get("last_sequence", 0))
-    sequence = max(1, last_sequence - 1) if scenario == "out_of_order" else last_sequence + 1
+    sequence = last_sequence + (2 if scenario == "out_of_order" else 1)
     now = datetime.now(timezone.utc)
     if scenario == "delayed":
         from datetime import timedelta
-        now -= timedelta(minutes=5)
+        delay = body.get("delay_seconds", 300)
+        if type(delay) is not int or not 1 <= delay <= 86400:
+            return _error("delay_seconds must be an integer between 1 and 86400.")
+        now -= timedelta(seconds=delay)
     event_id = f"evt-web-{secrets.token_urlsafe(10)}"
     payload: Dict[str, Any] = {"temperature_c": 21.5, "humidity_pct": 42.0, "battery_pct": 95.0, "status": "simulated"}
+    if "payload" in body:
+        payload = body["payload"]
     if scenario == "invalid":
         payload = {"temperature_c": 9999}
     envelope = {
@@ -361,11 +370,20 @@ def simulate_portal_event_api():
     settings = _ctx()["settings"]
     sqs = _ctx()["clients"].sqs
     queue_url = sqs.get_queue_url(QueueName=settings.sqs_queue_name)["QueueUrl"]
-    count = 2 if scenario == "duplicates" else 1
-    for _ in range(count):
-        sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(message))
+    messages = [message]
+    if scenario == "duplicates":
+        messages.append(message)
+    elif scenario == "out_of_order":
+        # Send the missing predecessor second, even for a newly registered device.
+        messages.append({**message, "event_id": f"evt-web-{secrets.token_urlsafe(10)}",
+                         "sequence_number": last_sequence + 1})
+    count = len(messages)
+    for delivery in messages:
+        sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(delivery))
     repo.record_audit_log("INGESTION", "USER_EVENT_SIMULATED", f"{scenario} event sent to async pipeline", event_id=event_id, device_id=device_id, details={"user_id": user["user_id"], "scenario": scenario})
-    return jsonify({"status": "accepted", "event_id": event_id, "device_id": device_id, "scenario": scenario, "simulated": True, "messages_enqueued": count}), 202
+    return jsonify({"status": "accepted", "event_id": event_id, "device_id": device_id, "scenario": scenario, "simulated": True, "messages_enqueued": count,
+                    "deliveries": [{"event_id": m["event_id"], "sequence_number": m["sequence_number"],
+                                    "timestamp": m["timestamp"]} for m in messages]}), 202
 
 
 @account_bp.route("/api/v1/portal/notifications", methods=["GET"])

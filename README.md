@@ -56,6 +56,9 @@ python simulators/edge_simulator.py --devices 2 --events-per-device 5 --scenario
 
 # Network outage simulation with offline buffer flush
 python simulators/edge_simulator.py --scenario network_outage --flush-buffer
+
+# Retry buffered CLI events without generating new traffic
+python simulators/edge_simulator.py --flush-only
 ```
 
 ## Key API Endpoints
@@ -64,13 +67,20 @@ python simulators/edge_simulator.py --scenario network_outage --flush-buffer
 |---|---|---|
 | `GET /api/v1/health` | Public | Health check for SQS, DynamoDB, and S3 |
 | `POST /api/v1/events` | `X-API-Key` | Ingest event (dual JSON Schema + Pydantic validation, `202` after SQS enqueue) |
+| `POST /api/v1/portal/events/simulate` | Signed-in device owner | Generate `normal`, `duplicates`, `delayed`, `out_of_order`, or `invalid` events |
+| `POST /api/v1/portal/events` | Signed-in device owner | Submit a complete v1 envelope, including a buffered browser event |
 | `GET /api/v1/events` | Session / Admin | List events with `outcome` (`PROCESSED`, `DUPLICATE`, `DELAYED`, `OUT_OF_ORDER`, `GAP_DETECTED`, `GAP_FILLED`, `WINDOW_EXPIRED`), `device_id`, and `q` filters |
 | `GET /api/v1/events/<event_id>` | Session / Admin | Inspect event record, duplicate count, delay metadata, and processing attempts |
 | `GET /api/v1/devices` | Session / Admin | List devices with reconciliation status, open gaps, and duplicate/delay/OOO counters |
 | `GET /api/v1/reconciliations` | Admin | List reconciliation outcomes, event vs ingestion timestamps, window status, and gap events |
 | `GET /api/v1/rejections` | Admin | List classified malformed payload rejections (`?failure_class=...`) |
 | `GET /api/v1/stats` | Admin | Real-time summary, latency percentiles, and `duplicates`, `delay_and_ordering`, and `malformed` analytics |
-| `POST /api/v1/simulate` | Admin (local only) | Trigger simulator scenarios with configurable failure injection rates and concurrency |
+| `POST /api/v1/simulate` | Admin (local only) | Trigger simulator scenarios with 1-10 devices, 1-25 events/device, configurable failure injection rates, and concurrency |
+| `GET /api/v1/simulate/buffer` | Admin (local only) | Return remaining server-side simulator buffer event count |
+| `POST /api/v1/simulate/buffer` | Admin (local only) | Send `{"action":"flush"}` to retry up to 200 pending events |
+| `GET /api/v1/admin/dead-letters` | Admin | Inspect up to 10 visible DLQ messages |
+| `POST /api/v1/admin/dead-letters/replay` | Admin | Revalidate and replay a selected valid DLQ message to the main queue |
+| `GET /api/v1/admin/benchmark-report` | Admin | Fetch saved benchmark summary (local file or S3 `benchmarks/locust_local_run.json`) |
 
 ## Configuration
 
@@ -81,11 +91,30 @@ Additional environment variables (see `.env.example`):
 - `MAX_EVENT_PAYLOAD_BYTES` (default: `65536`) — per-event JSON payload cap classified as `OVERSIZED_PAYLOAD` (`HTTP 413`)
 - `MAX_CONTENT_LENGTH` (default: `1048576`) — Flask HTTP request size cap (`HTTP 413`, logged and audited)
 
+## Demonstrating Event Delivery
+
+- Register a device under **Devices**. Open **Simulator** in the signed-in portal, select the network outage scenario, buffer several updates, then select **Reconnect and send**. The browser stores up to 100 synthetic events per account, preserving IDs and timestamps across retries (clearing browser storage removes pending events).
+- Example portal request using your own registered device ID and session cookie:
+
+```json
+{"device_id":"dev-example","scenario":"delayed","delay_seconds":90,"payload":{"temperature_c":23.5,"humidity_pct":51,"battery_pct":83}}
+```
+
+- The delayed scenario accepts `1-86400` seconds. A delay must exceed `DELAY_THRESHOLD_SECONDS` to receive the delayed flag. Invalid test data deliberately returns `422`.
+- Select an event ID in Home or Events to inspect timestamps and processing attempts. Exports use the filtered portal results (latest 100 stored events) or the selected admin table page. Treat these downloads as private.
+- Admin Overview polls queue and outcome counters alongside SQS, DynamoDB, and S3 health checks. Benchmark results display the saved report from `benchmarks/results/benchmark_summary.json` locally or `benchmarks/locust_local_run.json` in S3.
+- Admin dead-letter inspection reads up to 10 visible messages (SQS receives increase receive counts). Replay revalidates the selected message, sends its original body to the processing queue, records an audit entry, and then deletes the original. Invalid messages remain in the DLQ.
+- Browser, admin, and CLI buffers are separate. The admin outage demo buffers alternating messages in `.local/admin-simulator.db`. The CLI uses `simulators/buffers/edge_buffer.db` by default (`--flush-only` retries without generating additional traffic).
+- For cloud use, scope the API role's SQS `ReceiveMessage`, `DeleteMessage`, and `ChangeMessageVisibility` permissions to the DLQ, with `GetQueueUrl` for both queues and `SendMessage` on the main queue. Allow the report reader to get the benchmark object.
+
 ## Testing & Benchmarks
 
 ```powershell
 # Run automated unit and integration tests
 pytest -v
+
+# Run frontend simulator buffer & preview tests
+node --test tests/simulator.test.js
 
 # Run local end-to-end benchmark (worker outage recovery, simultaneous chaos, concurrent duplicates, Locust)
 python benchmarks/run_local_e2e_benchmark.py

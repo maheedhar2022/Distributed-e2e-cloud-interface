@@ -1,6 +1,8 @@
 import json
 import logging
 import math
+from pathlib import Path
+from threading import Lock
 import uuid
 import hmac
 from functools import wraps
@@ -359,6 +361,9 @@ def get_event_detail(event_id: str):
     if not event:
         return jsonify({"error": "Not Found", "message": f"Event {event_id} not found."}), 404
     attempts = repo.list_attempts(event_id=event_id)
+    owner = _owner_id()
+    if owner:
+        attempts = [a for a in attempts if a.get("owner_user_id") == owner]
     return jsonify({"event": event, "attempts": attempts})
 
 
@@ -687,54 +692,92 @@ def list_benchmarks():
     return jsonify({"items": reports})
 
 
+_simulation_lock = Lock()
+
+
+def _local_simulator(settings, **options):
+    from simulators.edge_simulator import EdgeDeviceSimulator, SimulatorConfig
+
+    cfg = SimulatorConfig(
+        api_url=f"http://127.0.0.1:{settings.api_port}/api/v1/events",
+        api_key=settings.edge_api_keys[0],
+        buffer_db_path=str(Path(current_app.root_path).parent / ".local" / "admin-simulator.db"),
+        rate_per_sec=0,
+        max_retries=1,
+        **options,
+    )
+    return EdgeDeviceSimulator(cfg, sleep_fn=lambda _: None)
+
+
 @api_bp.route("/simulate", methods=["POST"])
+@api_bp.route("/simulate/buffer", methods=["GET", "POST"])
 @_admin_required
 def trigger_local_simulation():
-    """Local-only endpoint to trigger edge simulation safely without exposing API keys in UI."""
+    """Admin-only, local simulation and retry. Never accept client URLs or keys."""
     settings = _ctx()["settings"]
     if not settings.is_local:
-        return jsonify({"error": "Forbidden", "message": "Simulation endpoint is local-only."}), 403
-
-    body = request.get_json() if request.get_data() else {}
+        return jsonify(message="Simulation endpoint is local-only.", error="Forbidden"), 403
+    if not settings.edge_api_keys:
+        return jsonify(message="Configure a local edge key first."), 503
+    buffer_action = request.path.endswith("/buffer")
+    if request.method in ("GET", "HEAD"):
+        return jsonify(remaining=_local_simulator(settings).buffer.count())
+    body = request.get_json(silent=True) if request.get_data() else {}
     if not isinstance(body, dict):
-        return jsonify({"error": "Bad Request", "message": "Request body must be a JSON object."}), 400
+        return jsonify(error="Bad Request", message="Request body must be a JSON object."), 400
+    if buffer_action and body != {"action": "flush"}:
+        return jsonify(message="Specify the flush action."), 400
     scenario = body.get("scenario", "mixed")
     if scenario not in SCENARIOS:
-        return jsonify({"error": "Bad Request", "message": "Unsupported simulation scenario."}), 400
-    try:
-        devices = min(10, max(1, int(body.get("devices", 3))))
-        events_per_device = min(25, max(1, int(body.get("events_per_device", 5))))
-        concurrent_duplicates = min(10, max(0, int(body.get("concurrent_duplicates", 0))))
-        workers = min(8, max(1, int(body.get("workers", 1))))
-        delay_min_sec = max(1, min(3600, int(body.get("delay_min_sec", 45))))
-        delay_max_sec = max(delay_min_sec, min(3600, int(body.get("delay_max_sec", 180))))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Bad Request", "message": "Simulation counts and delays must be integers."}), 400
+        return jsonify(error="Bad Request", message="Unsupported simulation scenario."), 400
+    devices = body.get("devices", 3)
+    events = body.get("events_per_device", 5)
+    if type(devices) is not int or not 1 <= devices <= 10 or type(events) is not int or not 1 <= events <= 25:
+        return jsonify(message="Choose 1-10 devices and 1-25 events per device."), 400
+    concurrent_duplicates = body.get("concurrent_duplicates", 0)
+    workers = body.get("workers", 1)
+    delay_min_sec = body.get("delay_min_sec", 45)
+    delay_max_sec = body.get("delay_max_sec", 180)
+    if (
+        type(concurrent_duplicates) is not int
+        or not 0 <= concurrent_duplicates <= 10
+        or type(workers) is not int
+        or not 1 <= workers <= 8
+        or type(delay_min_sec) is not int
+        or not 1 <= delay_min_sec <= 3600
+        or type(delay_max_sec) is not int
+        or not delay_min_sec <= delay_max_sec <= 3600
+    ):
+        return jsonify(error="Bad Request", message="Simulation counts and delays must be valid integers."), 400
 
     duplicate_rate = _rate_arg(body, "duplicate_rate", 0.0)
     delay_rate = _rate_arg(body, "delay_rate", 0.0)
     out_of_order_rate = _rate_arg(body, "out_of_order_rate", 0.0)
     malformed_rate = _rate_arg(body, "malformed_rate", 0.0)
 
-    from simulators.edge_simulator import EdgeDeviceSimulator, SimulatorConfig
-
-    api_url = f"http://127.0.0.1:{settings.api_port}/api/v1/events"
-    cfg = SimulatorConfig(
-        api_url=api_url,
-        api_key=settings.edge_api_keys[0],
-        devices=devices,
-        events_per_device=events_per_device,
-        rate_per_sec=0,
-        scenario="normal" if scenario == "network_outage" else scenario,
-        duplicate_rate=duplicate_rate,
-        delay_rate=delay_rate,
-        out_of_order_rate=out_of_order_rate,
-        malformed_rate=malformed_rate,
-        delay_min_sec=delay_min_sec,
-        delay_max_sec=delay_max_sec,
-        concurrent_duplicates=concurrent_duplicates,
-        workers=workers,
-    )
-    sim = EdgeDeviceSimulator(cfg, sleep_fn=lambda _: None)
-    result = sim.run(simulate_outage=scenario == "network_outage")
-    return jsonify({"scenario": scenario, "result": result}), 200
+    if not _simulation_lock.acquire(blocking=False):
+        return jsonify(message="A simulation is already running."), 409
+    try:
+        sim = _local_simulator(
+            settings,
+            devices=devices,
+            events_per_device=events,
+            scenario="normal" if scenario == "network_outage" else scenario,
+            duplicate_rate=duplicate_rate,
+            delay_rate=delay_rate,
+            out_of_order_rate=out_of_order_rate,
+            malformed_rate=malformed_rate,
+            delay_min_sec=delay_min_sec,
+            delay_max_sec=delay_max_sec,
+            concurrent_duplicates=concurrent_duplicates,
+            workers=workers,
+        )
+        if buffer_action:
+            return jsonify(sim.flush_buffer())
+        for device_id in sim.device_ids():
+            device = _ctx()["repo"].get_device(device_id) or {}
+            sim.sequences[device_id] = int(device.get("last_sequence", 0))
+        result = sim.run(simulate_outage=scenario == "network_outage")
+        return jsonify(scenario=scenario, result=result)
+    finally:
+        _simulation_lock.release()

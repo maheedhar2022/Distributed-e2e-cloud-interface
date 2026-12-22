@@ -49,6 +49,7 @@ async function api(path, options = {}) {
 
 function stats(data) {
   const s = data.summary;
+  operations.update(data);
   document.querySelectorAll("[data-stat]").forEach(node => {
     node.textContent = s[node.dataset.stat] ?? "—";
   });
@@ -150,7 +151,7 @@ function eventButton(id) {
     button.disabled = true;
     try {
       const data = await api("events/" + encodeURIComponent(id));
-      showDialog("Event details", data);
+      Hub.timeline(data);
     } catch (error) {
       $("error").textContent = error.message;
     } finally {
@@ -278,8 +279,10 @@ function userAction(user) {
   return button;
 }
 
+
 function renderTable(data) {
   const { headers, row, key } = views[view];
+  Hub.rows = data[key];
   const heading = document.createElement("tr");
   heading.append(...headers.map(h => element("th", h)));
   $("head").replaceChildren(heading);
@@ -327,10 +330,12 @@ async function refresh(full = true) {
   })];
   if (full) {
     jobs.push(load("stats", stats), load("health", data => {
+      operations.health(data.checks);
       $("health").textContent = data.status;
       $("health").className = data.status === "healthy" ? "tag good" : "tag warn";
     }).catch(error => {
       if (!signal.aborted) {
+        operations.health({});
         $("health").textContent = "Unreachable";
         $("health").className = "tag warn";
       }
@@ -346,6 +351,7 @@ async function refresh(full = true) {
 }
 
 function switchView(index) {
+  Hub.rows = [];
   view = index;
   page = 1;
   tabs.forEach((tab, i) => tab.setAttribute("aria-pressed", String(i === index)));
@@ -370,34 +376,48 @@ $("query").oninput = () => {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
 if ($("simulation")) {
-  $("simulation").onsubmit = async event => {
-    event.preventDefault();
-    const button = $("simulation").querySelector("button");
-    button.disabled = true;
-    $("result").textContent = "Sending events…";
+  const retry = $("sim-flush");
+  const run = $("sim-run");
+  function bufferCount(n) {
+    $("buffer-size").textContent = n + " pending";
+    retry.disabled = !n;
+  }
+  async function simulate(flush) {
+    run.disabled = retry.disabled = true;
+    $("result").textContent = flush ? "Retrying pending events..." : "Sending events...";
     try {
-      const payload = {
+      const payload = flush ? { action: "flush" } : {
         scenario: $("scenario").value,
-        devices: Number($("sim-devices")?.value || 3),
-        events_per_device: Number($("sim-events")?.value || 5),
+        devices: $("sim-devices")?.valueAsNumber || 3,
+        events_per_device: $("sim-events")?.valueAsNumber || 5,
         workers: Number($("sim-workers")?.value || 1),
         duplicate_rate: Number($("sim-dup-rate")?.value || 0),
         delay_rate: Number($("sim-delay-rate")?.value || 0),
         out_of_order_rate: Number($("sim-ooo-rate")?.value || 0),
         malformed_rate: Number($("sim-mal-rate")?.value || 0),
       };
-      const { result } = await api("simulate", {
+      const response = await api(flush ? "simulate/buffer" : "simulate", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      $("result").textContent = result.accepted + " accepted · " + result.rejected +
-        " rejected · " + result.buffered + " buffered · " + result.unauthorized + " unauthorized";
+      if (flush) {
+        bufferCount(response.remaining);
+        $("result").textContent = response.flushed + " replayed, " + response.rejected + " rejected";
+      } else {
+        const r = response.result;
+        bufferCount(r.buffered_in_db);
+        $("result").textContent = r.accepted + " accepted, " + r.rejected + " rejected, " +
+          r.buffered + " buffered, " + r.unauthorized + " unauthorized";
+      }
       setTimeout(() => refresh(), 1200);
     } catch (error) {
       $("result").textContent = error.message;
-    } finally {
-      button.disabled = false;
-    }
-  };
+      retry.disabled = false;
+    } finally { run.disabled = false; }
+  }
+  $("simulation").onsubmit = event => { event.preventDefault(); simulate(false); };
+  retry.onclick = () => simulate(true);
+  api("simulate/buffer").then(data => bufferCount(data.remaining))
+    .catch(error => { $("buffer-size").textContent = error.message; });
 }
 refresh();

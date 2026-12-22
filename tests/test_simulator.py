@@ -1,4 +1,5 @@
 from unittest.mock import MagicMock
+import requests
 
 from simulators.edge_simulator import (
     EdgeDeviceSimulator,
@@ -114,3 +115,20 @@ def test_simultaneous_and_custom_rates(tmp_path):
     ids = [e["event_id"] for e in events]
     assert len(events) == 40  # 20 originals + 20 duplicates
     assert len(ids) > len(set(ids))
+
+
+def test_failed_flush_does_not_duplicate_or_skip_pending_events(tmp_path):
+    cfg = SimulatorConfig(buffer_db_path=str(tmp_path / "retry.db"), max_retries=0)
+    post = MagicMock(side_effect=requests.ConnectionError("offline"))
+    sim = EdgeDeviceSimulator(cfg, post_fn=post)
+    events = [sim.build_valid_event("device-01") for _ in range(2)]
+    for event in events:
+        sim.buffer.enqueue(event)
+    for _ in range(2):
+        assert sim.flush_buffer()["remaining"] == 2
+    assert post.call_count == 2
+    assert [row["event"] for row in sim.buffer.fetch_pending()] == events
+    post.side_effect = None
+    post.return_value.status_code = 202
+    assert sim.flush_buffer()["flushed"] == 2
+    assert sim.buffer.count() == 0
