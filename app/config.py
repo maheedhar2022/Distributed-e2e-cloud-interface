@@ -16,6 +16,8 @@ class Settings:
     log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()
     max_content_length: int = int(os.getenv("MAX_CONTENT_LENGTH", str(1024 * 1024)))
 
+    openweather_api_key: str = field(default_factory=lambda: os.getenv("OPENWEATHER_API_KEY", ""), repr=False)
+
     # API Security
     edge_api_keys: List[str] = field(
         default_factory=lambda: [
