@@ -34,6 +34,7 @@ class SNSAlertService:
         message: str,
         details: Optional[Dict[str, Any]] = None,
         dedupe_key: Optional[str] = None,
+        owner_user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         key = dedupe_key or f"{alert_type}:{subject}"
         now = time.monotonic()
@@ -49,11 +50,16 @@ class SNSAlertService:
             "details": details or {},
         }
         topic_arn = self.get_topic_arn()
-        resp = self.sns.publish(
-            TopicArn=topic_arn,
-            Subject=subject[:100],
-            Message=json.dumps(payload),
-        )
+        publish_kwargs: Dict[str, Any] = {
+            "TopicArn": topic_arn,
+            "Subject": subject[:100],
+            "Message": json.dumps(payload),
+        }
+        if owner_user_id:
+            publish_kwargs["MessageAttributes"] = {
+                "owner_user_id": {"DataType": "String", "StringValue": owner_user_id}
+            }
+        resp = self.sns.publish(**publish_kwargs)
         self._last_sent[key] = now
         logger.warning("SNS alert published: %s", subject, extra={"outcome": alert_type})
         return {

@@ -90,7 +90,7 @@ def template():
         allow("sqs:GetQueueUrl sqs:GetQueueAttributes sqs:ReceiveMessage sqs:DeleteMessage "
               "sqs:ChangeMessageVisibility", [attr(q) for q in ("Incoming", "DeadLetters", "Inbox")]),
         allow("sqs:SendMessage", attr("Incoming")),
-        allow("sns:Publish", ref("Alerts")),
+        allow("sns:Publish sns:Subscribe sns:ListSubscriptionsByTopic", ref("Alerts")),
         allow("s3:ListBucket", attr("Archive")),
         allow("s3:GetObject s3:PutObject", {"Fn::Join": ["", [attr("Archive"), "/*"]]}),
     ]

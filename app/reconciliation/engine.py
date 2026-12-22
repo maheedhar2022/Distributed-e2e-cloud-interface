@@ -7,6 +7,7 @@ from botocore.exceptions import ClientError
 from app.config import Settings
 from app.schemas.events import EventEnvelope
 from app.schemas.json_schema import validate_event_payload
+from app.services.alert_delivery import dispatch_user_alert
 from app.services.ddb_service import DynamoDBRepository, to_ddb
 from app.services.s3_service import S3ArchiveService
 from app.services.sns_service import SNSAlertService
@@ -278,12 +279,17 @@ class ReconciliationEngine:
                     "window_status": window_status,
                 },
                 dedupe_key=f"{seq_outcome}:{event.device_id}",
+                owner_user_id=owner_user_id,
             )
 
         if owner_user_id:
-            self.repo.record_notification(
+            category = "reconciliation_warning" if seq_outcome in ("GAP_DETECTED", "OUT_OF_ORDER") else "event_completed"
+            dispatch_user_alert(
+                self.repo,
+                self.settings,
                 owner_user_id,
-                "reconciliation_warning" if seq_outcome in ("GAP_DETECTED", "OUT_OF_ORDER") else "event_completed",
+                category,
+                f"Event {primary_outcome} on {event.device_id}",
                 f"Event {event.event_id} completed with outcome {primary_outcome}.",
                 event_id=event.event_id,
             )

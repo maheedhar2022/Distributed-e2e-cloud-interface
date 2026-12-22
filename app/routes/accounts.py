@@ -24,6 +24,13 @@ from app.auth.accounts import (
     verify_password,
 )
 from app.schemas.events import EventEnvelope
+from app.services.alert_delivery import (
+    dispatch_user_alert,
+    is_safe_webhook_url,
+    normalize_alert_preferences,
+    send_email_alert,
+    send_webhook_alert,
+)
 
 logger = logging.getLogger(__name__)
 account_bp = Blueprint("accounts", __name__)
@@ -475,6 +482,162 @@ def mark_all_notifications_read_api():
         return jsonify({"error": "Unauthorized"}), 401
     count = _repo().mark_all_notifications_read(user["user_id"])
     return jsonify({"updated": count})
+
+
+@account_bp.route("/api/v1/portal/alerts/settings", methods=["GET", "PATCH"])
+def alert_settings_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    settings = _ctx()["settings"]
+    repo = _repo()
+
+    if request.method == "GET":
+        prefs = normalize_alert_preferences(user)
+        sns_status = "unknown"
+        try:
+            topic_arn = _ctx()["sns"].get_topic_arn()
+            subs = _ctx()["clients"].sns.list_subscriptions_by_topic(TopicArn=topic_arn).get("Subscriptions", [])
+            match = next(
+                (s for s in subs if s.get("Protocol") == "email" and s.get("Endpoint", "").lower() == prefs["email_address"].lower()),
+                None,
+            )
+            if match:
+                sub_arn = match.get("SubscriptionArn", "")
+                sns_status = "pending_confirmation" if sub_arn == "PendingConfirmation" else "confirmed"
+            else:
+                sns_status = "not_subscribed"
+        except Exception:
+            sns_status = "unavailable"
+        return jsonify({
+            "preferences": prefs,
+            "capabilities": {
+                "smtp_configured": bool(settings.smtp_host and settings.smtp_sender),
+                "sns_configured": bool(settings.sns_topic_arn or settings.sns_topic_name),
+            },
+            "sns_email_status": sns_status,
+        })
+
+    body = _json_dict()
+    current = normalize_alert_preferences(user)
+    email_enabled = bool(body.get("email_enabled", current["email_enabled"]))
+    webhook_enabled = bool(body.get("webhook_enabled", current["webhook_enabled"]))
+    raw_email = str(body.get("email_address", current["email_address"])).strip()
+    try:
+        email_address = validate_email(raw_email) if raw_email else ""
+    except ValueError as exc:
+        return _error(str(exc))
+    if email_enabled and not email_address:
+        return _error("Enter a valid email address to enable email alerts.")
+
+    webhook_url = str(body.get("webhook_url", current["webhook_url"])).strip()
+    if webhook_url:
+        safe, reason = is_safe_webhook_url(webhook_url, is_local=settings.is_local)
+        if not safe:
+            return _error(reason)
+    if webhook_enabled and not webhook_url:
+        return _error("Enter a valid webhook URL to enable webhook alerts.")
+
+    raw_triggers = body.get("triggers") if isinstance(body.get("triggers"), dict) else {}
+    triggers = {
+        "event_rejected": bool(raw_triggers.get("event_rejected", current["triggers"]["event_rejected"])),
+        "reconciliation_warning": bool(raw_triggers.get("reconciliation_warning", current["triggers"]["reconciliation_warning"])),
+        "event_completed": bool(raw_triggers.get("event_completed", current["triggers"]["event_completed"])),
+    }
+    prefs = {
+        "email_enabled": email_enabled,
+        "email_address": email_address,
+        "webhook_enabled": webhook_enabled,
+        "webhook_url": webhook_url,
+        "triggers": triggers,
+    }
+    repo.update_user(user["email"], alert_preferences=prefs)
+    repo.record_audit_log("ALERTS", "SETTINGS_UPDATED", "Alert preferences updated", details={"user_id": user["user_id"]})
+    return jsonify({"preferences": prefs})
+
+
+@account_bp.route("/api/v1/portal/alerts/sns-subscribe", methods=["POST"])
+def sns_subscribe_email_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    body = _json_dict()
+    prefs = normalize_alert_preferences(user)
+    raw_email = str(body.get("email") or prefs["email_address"] or user["email"]).strip()
+    try:
+        email = validate_email(raw_email)
+    except ValueError as exc:
+        return _error(str(exc))
+
+    sns_service = _ctx()["sns"]
+    sns_client = _ctx()["clients"].sns
+    topic_arn = sns_service.get_topic_arn()
+    filter_policy = json.dumps({"owner_user_id": [user["user_id"]]})
+    try:
+        resp = sns_client.subscribe(
+            TopicArn=topic_arn,
+            Protocol="email",
+            Endpoint=email,
+            Attributes={"FilterPolicy": filter_policy},
+        )
+    except Exception:
+        logger.exception("SNS email subscription failed")
+        return _error("Could not create SNS email subscription right now.", 502)
+
+    prefs["email_enabled"] = True
+    prefs["email_address"] = email
+    _repo().update_user(user["email"], alert_preferences=prefs)
+    _repo().record_audit_log("ALERTS", "SNS_SUBSCRIBED", f"SNS email alert subscription requested for {email}", details={"user_id": user["user_id"]})
+    sub_arn = resp.get("SubscriptionArn", "")
+    return jsonify({
+        "email": email,
+        "status": "pending_confirmation" if sub_arn.lower().startswith("pending") else "confirmed",
+        "message": "Check your inbox and click 'Confirm subscription' from AWS Notifications to start receiving email alerts.",
+    }), 201
+
+
+@account_bp.route("/api/v1/portal/alerts/test", methods=["POST"])
+def test_alert_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    settings = _ctx()["settings"]
+    repo = _repo()
+    prefs = normalize_alert_preferences(user)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    subject = "Test alert from APEX EventHub"
+    message = f"This is a test alert sent from your APEX EventHub portal at {now_iso}."
+
+    results: Dict[str, Any] = {
+        "in_app": {
+            "status": "sent",
+            "notification_id": repo.record_notification(user["user_id"], "test_alert", message),
+        }
+    }
+    if prefs["email_enabled"] and prefs["email_address"]:
+        results["email"] = send_email_alert(settings, prefs["email_address"], subject, message)
+    if prefs["webhook_enabled"] and prefs["webhook_url"]:
+        results["webhook"] = send_webhook_alert(
+            prefs["webhook_url"],
+            {"source": "APEX EventHub", "category": "test_alert", "subject": subject, "message": message, "timestamp": now_iso},
+            is_local=settings.is_local,
+        )
+    try:
+        sns_resp = _ctx()["sns"].publish_alert(
+            alert_type="TEST_ALERT",
+            subject=subject,
+            message=message,
+            details={"user_id": user["user_id"]},
+            dedupe_key=f"test:{user['user_id']}:{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+            owner_user_id=user["user_id"],
+        )
+        results["sns"] = {"status": "sent" if sns_resp.get("published") else "throttled"}
+    except Exception:
+        logger.warning("SNS test alert failed", exc_info=True)
+        results["sns"] = {"status": "error", "message": "SNS publish failed."}
+
+    repo.record_audit_log("ALERTS", "TEST_SENT", "Test alert dispatched", details={"user_id": user["user_id"], "results": results})
+    return jsonify({"results": results}), 200
 
 
 @account_bp.route("/api/v1/admin/users", methods=["GET"])

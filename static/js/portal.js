@@ -126,6 +126,78 @@ document.querySelectorAll(".portal-tab").forEach((b) => b.addEventListener("clic
 document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.open)));
 document.getElementById("device-form").addEventListener("submit", async (e) => { e.preventDefault(); try { const d = await api("/api/v1/portal/devices", { method: "POST", body: JSON.stringify({ name: document.getElementById("device-name").value }) }); showOneTimeKey("Device registered", d.device.device_name, d.device_api_key, "Copy the key now; it will not be shown again."); document.getElementById("device-form").reset(); await load(); notice("Device registered. Save the one-time API key."); } catch (err) { notice(err.message, true); } });
 document.getElementById("mark-all-read-btn")?.addEventListener("click", async () => { try { const r = await api("/api/v1/portal/notifications/read-all", { method: "POST" }); await load(); notice(r.updated ? `Marked ${r.updated} notification(s) as read.` : "All notifications are already read."); } catch (err) { notice(err.message, true); } });
+async function loadAlertSettings() {
+  try {
+    const data = await api("/api/v1/portal/alerts/settings");
+    const p = data.preferences;
+    document.getElementById("alert-email-enabled").checked = !!p.email_enabled;
+    document.getElementById("alert-email-address").value = p.email_address || "";
+    document.getElementById("alert-webhook-enabled").checked = !!p.webhook_enabled;
+    document.getElementById("alert-webhook-url").value = p.webhook_url || "";
+    document.getElementById("trig-rejected").checked = !!p.triggers.event_rejected;
+    document.getElementById("trig-warning").checked = !!p.triggers.reconciliation_warning;
+    document.getElementById("trig-completed").checked = !!p.triggers.event_completed;
+    const badgeEl = document.getElementById("sns-sub-status");
+    const labels = { confirmed: "SNS: confirmed", pending_confirmation: "SNS: pending confirmation", not_subscribed: "SNS: not subscribed", unavailable: "SNS: unavailable" };
+    badgeEl.textContent = labels[data.sns_email_status] || `SNS: ${data.sns_email_status}`;
+    badgeEl.className = `status-chip ${data.sns_email_status === "confirmed" ? "ok" : data.sns_email_status === "pending_confirmation" ? "warn" : ""}`;
+  } catch (err) {
+    console.warn("Could not load alert settings", err);
+  }
+}
+document.getElementById("alert-settings-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const statusEl = document.getElementById("alert-settings-status");
+  try {
+    await api("/api/v1/portal/alerts/settings", {
+      method: "PATCH",
+      body: JSON.stringify({
+        email_enabled: document.getElementById("alert-email-enabled").checked,
+        email_address: document.getElementById("alert-email-address").value.trim(),
+        webhook_enabled: document.getElementById("alert-webhook-enabled").checked,
+        webhook_url: document.getElementById("alert-webhook-url").value.trim(),
+        triggers: {
+          event_rejected: document.getElementById("trig-rejected").checked,
+          reconciliation_warning: document.getElementById("trig-warning").checked,
+          event_completed: document.getElementById("trig-completed").checked,
+        },
+      }),
+    });
+    statusEl.textContent = "Settings saved.";
+    await loadAlertSettings();
+    notice("Alert settings saved.");
+  } catch (err) {
+    statusEl.textContent = err.message;
+    notice(err.message, true);
+  }
+});
+document.getElementById("sns-subscribe-btn")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("alert-settings-status");
+  try {
+    const email = document.getElementById("alert-email-address").value.trim();
+    const res = await api("/api/v1/portal/alerts/sns-subscribe", { method: "POST", body: JSON.stringify({ email }) });
+    statusEl.textContent = res.message;
+    await loadAlertSettings();
+    notice("AWS SNS confirmation email sent!");
+  } catch (err) {
+    statusEl.textContent = err.message;
+    notice(err.message, true);
+  }
+});
+document.getElementById("test-alert-btn")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("alert-settings-status");
+  try {
+    const { results } = await api("/api/v1/portal/alerts/test", { method: "POST" });
+    const summary = Object.entries(results).map(([k, v]) => `${k}: ${v.status}`).join(" · ");
+    statusEl.textContent = `Test sent (${summary})`;
+    await load();
+    notice("Test alert dispatched.");
+  } catch (err) {
+    statusEl.textContent = err.message;
+    notice(err.message, true);
+  }
+});
+loadAlertSettings();
 document.getElementById("event-filter-btn").addEventListener("click", renderEvents); document.getElementById("portal-event-search").addEventListener("input", renderEvents);
 document.getElementById("profile-form").addEventListener("submit", async (e) => { e.preventDefault(); try { await api("/api/v1/portal/profile", { method: "PATCH", body: JSON.stringify({ name: document.getElementById("profile-name").value }) }); notice("Profile updated."); } catch (err) { notice(err.message, true); } });
 document.getElementById("password-form").addEventListener("submit", async (e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { await api("/api/v1/portal/password", { method: "POST", body: JSON.stringify({ current_password: f.get("current_password"), new_password: f.get("new_password") }) }); document.getElementById("password-form").reset(); notice("Password updated."); } catch (err) { notice(err.message, true); } });
