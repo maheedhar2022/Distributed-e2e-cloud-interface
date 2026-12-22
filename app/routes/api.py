@@ -233,6 +233,9 @@ def get_event_detail(event_id: str):
     if not event:
         return jsonify({"error": "Not Found", "message": f"Event {event_id} not found."}), 404
     attempts = repo.list_attempts(event_id=event_id)
+    owner = _owner_id()
+    if owner:
+        attempts = [a for a in attempts if a.get("owner_user_id") == owner]
     return jsonify({"event": event, "attempts": attempts})
 
 

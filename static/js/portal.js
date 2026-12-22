@@ -1,19 +1,22 @@
 const state = { devices: [], events: [], notifications: [] };
 const safe = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const notice = (message, error = false) => { const el = document.getElementById("portal-notice"); el.textContent = message; el.classList.remove("hidden", "error"); if (error) el.classList.add("error"); setTimeout(() => el.classList.add("hidden"), 5000); };
-async function api(path, options = {}) { const r = await fetch(path, { credentials: "same-origin", ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } }); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.message || d.error || `Request failed (${r.status})`); return d; }
+async function api(path, options = {}) { const r = await fetch(path, { credentials: "same-origin", ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } }); const d = await r.json().catch(() => ({})); if (r.status === 401 && !path.endsWith("/password")) location.replace("/login"); if (!r.ok) throw new Error(d.message || d.error || `Request failed (${r.status})`); return d; }
 function openPanel(name) { document.querySelectorAll(".portal-panel").forEach((e) => e.classList.toggle("active", e.id === `portal-${name}`)); document.querySelectorAll(".portal-tab").forEach((e) => e.classList.toggle("active", e.dataset.panel === name)); if (name === "events") renderEvents(); }
-function badge(value) { const s = value || "PENDING", c = ["PROCESSED", "DELAYED"].includes(s) ? "ok" : ["OUT_OF_ORDER", "GAP_DETECTED"].includes(s) ? "warn" : s === "FAILED" ? "fail" : ""; return `<span class="status-chip ${c}">${safe(s)}</span>`; }
+function badge(value) { const s = value || "PENDING", c = s === "PROCESSED" ? "ok" : ["DELAYED", "OUT_OF_ORDER", "GAP_DETECTED"].includes(s) ? "warn" : s === "FAILED" ? "fail" : ""; return `<span class="status-chip ${c}">${safe(s)}</span>`; }
 function renderEvents() {
   const q = document.getElementById("portal-event-search").value.trim().toLowerCase(), dev = document.getElementById("event-device-filter").value, status = document.getElementById("event-status-filter").value;
-  const items = state.events.filter((e) => (!q || `${e.event_id} ${e.device_id}`.toLowerCase().includes(q)) && (!dev || e.device_id === dev) && (!status || (e.reconciliation_outcome || e.status || "PENDING").toUpperCase() === status));
-  document.getElementById("portal-events-body").innerHTML = items.length ? items.map((e) => `<tr><td><span class="event-code">${safe(e.event_id)}</span></td><td>${safe(state.devices.find((d) => d.device_id === e.device_id)?.device_name || e.device_id)}</td><td>${safe(e.sequence_number)}</td><td>${safe((e.timestamp || "").slice(0, 19).replace("T", " "))}</td><td>${badge(e.reconciliation_outcome || e.status)}</td><td>${e.metadata?.source === "web_simulated" ? "Yes" : "No"}</td></tr>`).join("") : '<tr><td colspan="6" class="empty-cell">No matching events yet.</td></tr>';
-  document.getElementById("overview-events").innerHTML = items.slice(0, 6).map((e) => `<tr><td><span class="event-code">${safe(e.event_id)}</span></td><td>${safe(e.device_id)}</td><td>${safe((e.timestamp || "").slice(0, 16).replace("T", " "))}</td><td>${badge(e.reconciliation_outcome || e.status)}</td><td>${e.metadata?.source === "web_simulated" ? "Web simulation" : "Edge"}</td></tr>`).join("") || '<tr><td colspan="5" class="empty-cell">No events yet.</td></tr>';
+  const items = state.events.filter((e) => (!q || `${e.event_id} ${e.device_id}`.toLowerCase().includes(q)) && (!dev || e.device_id === dev) && (!status || (e.reconciliation_outcome || e.status || "PENDING").toUpperCase() === status || e.anomalies?.includes(status)));
+  Hub.rows = items;
+  document.getElementById("portal-events-body").innerHTML = items.length ? items.map((e) => `<tr><td><button type="button" class="event-code" data-event="${safe(e.event_id)}">${safe(e.event_id)}</button></td><td>${safe(state.devices.find((d) => d.device_id === e.device_id)?.device_name || e.device_id)}</td><td>${safe(e.sequence_number)}</td><td>${safe((e.timestamp || "").slice(0, 19).replace("T", " "))}</td><td>${badge(e.anomalies?.length ? e.anomalies.join(", ") : e.reconciliation_outcome || e.status)}</td><td>${e.metadata?.source === "web_simulated" ? "Yes" : "No"}</td></tr>`).join("") : '<tr><td colspan="6" class="empty-cell">No matching events yet.</td></tr>';
+  document.getElementById("overview-events").innerHTML = state.events.slice(0, 6).map((e) => `<tr><td><button type="button" class="event-code" data-event="${safe(e.event_id)}">${safe(e.event_id)}</button></td><td>${safe(e.device_id)}</td><td>${safe((e.timestamp || "").slice(0, 16).replace("T", " "))}</td><td>${badge(e.anomalies?.length ? e.anomalies.join(", ") : e.reconciliation_outcome || e.status)}</td><td>${e.metadata?.source === "web_simulated" ? "Web simulation" : "Edge"}</td></tr>`).join("") || '<tr><td colspan="5" class="empty-cell">No events yet.</td></tr>';
 }
 function renderDevices() {
   document.getElementById("user-device-count").textContent = state.devices.length;
   const active = state.devices.filter((d) => d.status === "active");
+  const selected = document.getElementById("sim-device").value;
   document.getElementById("sim-device").innerHTML = '<option value="">Select one of your active devices</option>' + active.map((d) => `<option value="${safe(d.device_id)}">${safe(d.device_name)} · ${safe(d.device_id)}</option>`).join("");
+  if (active.some(d => d.device_id === selected)) document.getElementById("sim-device").value = selected;
   const filter = document.getElementById("event-device-filter"), previous = filter.value;
   filter.innerHTML = '<option value="">All my devices</option>' + state.devices.map((d) => `<option value="${safe(d.device_id)}">${safe(d.device_name)}</option>`).join(""); filter.value = previous;
   const list = document.getElementById("device-list");
@@ -24,11 +27,16 @@ function renderDevices() {
 function renderNotifications() { document.getElementById("user-notification-count").textContent = state.notifications.filter((n) => !n.read).length; document.getElementById("notification-list").innerHTML = state.notifications.length ? state.notifications.map((n) => `<article class="notification-item"><i class="notification-dot"></i><div><p>${safe(n.message)}</p><time>${safe((n.created_at || "").replace("T", " ").slice(0, 19))} · ${safe(n.category)}</time></div></article>`).join("") : '<p class="empty-state">No notifications yet.</p>'; }
 async function load() {
   try {
-    const [devices, events, notifications, activity, profile] = await Promise.all([api("/api/v1/portal/devices"), api("/api/v1/portal/events?page=1&page_size=100"), api("/api/v1/portal/notifications"), api("/api/v1/portal/activity"), api("/api/v1/portal/profile")]);
+    const [devices, events, notifications, activity] = await Promise.all([api("/api/v1/portal/devices"), api("/api/v1/portal/events?page=1&page_size=100"), api("/api/v1/portal/notifications"), api("/api/v1/portal/activity")]);
     state.devices = devices.items || []; state.events = events.items || []; state.notifications = notifications.items || [];
     document.getElementById("user-event-count").textContent = state.events.length;
     document.getElementById("user-completed-count").textContent = state.events.filter((e) => ["PROCESSED", "DELAYED", "OUT_OF_ORDER"].includes(e.reconciliation_outcome)).length;
-    document.getElementById("profile-name").value = profile.user.name || "";
+    Hub.flow("personal-flow", {
+      "Active devices": state.devices.filter(d => d.status === "active").length,
+      "Stored": state.events.length,
+      "Reconciled": state.events.filter(e => e.reconciliation_outcome).length,
+      "With flags": state.events.filter(e => e.anomalies?.length).length
+    });
     renderDevices(); renderEvents(); renderNotifications();
     document.getElementById("activity-list").innerHTML = activity.items?.length ? activity.items.slice(0, 12).map((a) => `<div class="activity-item"><span>${safe(a.action)} · ${safe(a.message)}</span><time>${safe((a.timestamp || "").replace("T", " ").slice(0, 19))}</time></div>`).join("") : '<p class="empty-state">Account activity will appear here.</p>';
   } catch (e) { notice(e.message, true); }
@@ -36,8 +44,7 @@ async function load() {
 document.querySelectorAll(".portal-tab").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.panel)));
 document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.open)));
 document.getElementById("device-form").addEventListener("submit", async (e) => { e.preventDefault(); try { const d = await api("/api/v1/portal/devices", { method: "POST", body: JSON.stringify({ name: document.getElementById("device-name").value }) }); const box = document.getElementById("new-device-key"); box.classList.remove("hidden"); box.innerHTML = `Device registered: <b>${safe(d.device.device_name)}</b>. Copy the key now; it will not be shown again.<code>${safe(d.device_api_key)}</code>`; await load(); notice("Device registered. Save the one-time API key."); } catch (err) { notice(err.message, true); } });
-document.getElementById("event-sim-form").addEventListener("submit", async (e) => { e.preventDefault(); try { const d = await api("/api/v1/portal/events/simulate", { method: "POST", body: JSON.stringify({ device_id: document.getElementById("sim-device").value, scenario: document.getElementById("sim-scenario").value }) }); notice(d.simulated ? `Simulation submitted: ${d.scenario}.` : "Event submitted."); await load(); } catch (err) { notice(err.message, true); } });
 document.getElementById("event-filter-btn").addEventListener("click", renderEvents); document.getElementById("portal-event-search").addEventListener("input", renderEvents);
 document.getElementById("profile-form").addEventListener("submit", async (e) => { e.preventDefault(); try { await api("/api/v1/portal/profile", { method: "PATCH", body: JSON.stringify({ name: document.getElementById("profile-name").value }) }); notice("Profile updated."); } catch (err) { notice(err.message, true); } });
-document.getElementById("password-form").addEventListener("submit", async (e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { await api("/api/v1/portal/password", { method: "POST", body: JSON.stringify({ current_password: f.get("current_password"), new_password: f.get("new_password") }) }); e.currentTarget.reset(); notice("Password updated."); } catch (err) { notice(err.message, true); } });
-load(); setInterval(load, 12000);
+document.getElementById("password-form").addEventListener("submit", async (e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { await api("/api/v1/portal/password", { method: "POST", body: JSON.stringify({ current_password: f.get("current_password"), new_password: f.get("new_password") }) }); document.getElementById("password-form").reset(); notice("Password updated."); } catch (err) { notice(err.message, true); } });
+load(); setInterval(() => { if (!document.hidden) load(); }, 12000);

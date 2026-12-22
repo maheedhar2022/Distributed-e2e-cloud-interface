@@ -29,6 +29,7 @@ async function api(path, options = {}) {
 
 function stats(data) {
   const s = data.summary;
+  operations.update(data);
   document.querySelectorAll("[data-stat]").forEach(node => {
     node.textContent = s[node.dataset.stat] ?? "—";
   });
@@ -69,8 +70,7 @@ function eventButton(id) {
     button.disabled = true;
     try {
       const data = await api("events/" + encodeURIComponent(id));
-      document.querySelector("pre").textContent = JSON.stringify(data, null, 2);
-      document.querySelector("dialog").showModal();
+      Hub.timeline(data);
     } catch (error) {
       $("error").textContent = error.message;
     } finally {
@@ -145,6 +145,7 @@ const views = [
 
 function renderTable(data) {
   const { headers, row, key } = views[view];
+  Hub.rows = data[key];
   const heading = document.createElement("tr");
   heading.append(...headers.map(h => element("th", h)));
   $("head").replaceChildren(heading);
@@ -192,10 +193,12 @@ async function refresh(full = true) {
   })];
   if (full) {
     jobs.push(load("stats", stats), load("health", data => {
+      operations.health(data.checks);
       $("health").textContent = data.status;
       $("health").className = data.status === "healthy" ? "tag good" : "tag warn";
     }).catch(error => {
       if (!signal.aborted) {
+        operations.health({});
         $("health").textContent = "Unreachable";
         $("health").className = "tag warn";
       }
@@ -211,6 +214,7 @@ async function refresh(full = true) {
 }
 
 function switchView(index) {
+  Hub.rows = [];
   view = index;
   page = 1;
   tabs.forEach((tab, i) => tab.setAttribute("aria-pressed", String(i === index)));

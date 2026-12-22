@@ -9,6 +9,7 @@ from app.config import Settings, get_settings
 from app.logging_config import configure_logging
 from app.routes.api import SCENARIOS, api_bp
 from app.routes.accounts import account_bp
+from app.routes.operations import operations_bp
 from app.services.aws_clients import AWSClientBundle
 from app.services.ddb_service import DynamoDBRepository
 from app.services.s3_service import S3ArchiveService
@@ -111,6 +112,7 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     app.register_blueprint(api_bp)
     app.register_blueprint(account_bp)
+    app.register_blueprint(operations_bp)
 
     @app.route("/", methods=["GET"])
     def home():
