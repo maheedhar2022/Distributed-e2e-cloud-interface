@@ -93,7 +93,7 @@ class ReconciliationEngine:
             )
         except ClientError as exc:
             if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                # Duplicate delivery — preserve original record, log separate attempt & reconciliation
+                # Duplicate delivery â€” preserve original record, log separate attempt & reconciliation
                 self._record_attempt(
                     event.event_id, attempt_id, receive_count, "DUPLICATE", now_iso, latency_ms, owner_user_id
                 )
@@ -196,6 +196,7 @@ class ReconciliationEngine:
         seq = event.sequence_number
 
         if not current:
+            initial_missing = list(range(1, min(seq, 101)))
             new_state = to_ddb(
                 {
                     "device_id": event.device_id,
@@ -204,7 +205,7 @@ class ReconciliationEngine:
                     "last_event_timestamp": event.timestamp.isoformat(),
                     "last_activity": now_iso,
                     "latest_payload": event.payload.model_dump(),
-                    "missing_sequences": [],
+                    "missing_sequences": initial_missing,
                     "total_events": 1,
                 }
             )
@@ -213,9 +214,7 @@ class ReconciliationEngine:
                     Item=new_state,
                     ConditionExpression="attribute_not_exists(device_id)",
                 )
-                return ("IN_ORDER" if seq == 1 else "GAP_DETECTED"), (
-                    list(range(1, min(seq, 101))) if seq > 1 else []
-                )
+                return ("IN_ORDER" if seq == 1 else "GAP_DETECTED"), initial_missing
             except ClientError as exc:
                 if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
                     raise
@@ -329,7 +328,8 @@ class ReconciliationEngine:
                     "is_delayed": is_delayed,
                     "delay_seconds": round(delay_seconds, 2),
                     "missing_sequences": missing_sequences or [],
-                    "reconciled_at": reconciled_at,
+                    "reconciled_at": datetime.now(timezone.utc).isoformat(),
+                    "worker_started_at": reconciled_at,
                 }
             )
         )

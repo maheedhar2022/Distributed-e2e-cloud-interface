@@ -15,7 +15,7 @@
   <div class="row"><h2>Event activity</h2><small>Last 15 active minutes &middot; UTC</small>
   <small class="end legend">Ingested</small><small class="legend green">Processed</small></div>
   <div id="activity">Loading activity&hellip;</div>
-  <details><summary>Delivery issues, outcomes and latency</summary><div id="details"></div></details>
+  <details><summary>Delivery issues, outcomes and queue latency</summary><div id="details"></div></details>
 </section>
 {% if app_env == 'local' %}
 <form class="row card" id="simulation">
@@ -27,7 +27,7 @@
 {% endif %}
 <section class="card">
 <nav class="row" aria-label="Monitoring">
-{% for tab in ['Events','Devices','Alerts','Audit log','Users'] %}
+{% for tab in ['Events','Devices','Alerts','Audit log','Users','Reconciliation'] %}
 <button data-view="{{ loop.index0 }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ tab }}</button>
 {% endfor %}
 </nav>

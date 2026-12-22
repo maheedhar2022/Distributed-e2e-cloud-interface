@@ -59,9 +59,15 @@ class DynamoDBRepository:
         return from_ddb(item) if item else None
 
     def get_user_by_id(self, user_id: str) -> Optional[Dict[str, Any]]:
-        resp = self.users_table.scan(FilterExpression=Attr("user_id").eq(user_id), Limit=1)
-        items = resp.get("Items", [])
-        return from_ddb(items[0]) if items else None
+        # Scan limits apply before filtering. An empty page can have a continuation key.
+        options = {"FilterExpression": Attr("user_id").eq(user_id), "ConsistentRead": True}
+        while True:
+            page = self.users_table.scan(**options)
+            if page.get("Items"):
+                return from_ddb(page["Items"][0])
+            if not page.get("LastEvaluatedKey"):
+                return None
+            options["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def create_user(self, user: Dict[str, Any]) -> None:
         self.users_table.put_item(Item=to_ddb(user), ConditionExpression="attribute_not_exists(email)")
