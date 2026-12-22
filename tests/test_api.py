@@ -72,8 +72,19 @@ def test_dashboard_and_stats_endpoints(aws_env):
     app = create_app(aws_env["settings"])
     client = app.test_client()
     assert client.get("/").status_code == 200
+    assert client.get("/dashboard").status_code == 302
+    assert client.get("/api/v1/stats").status_code == 401
+    assert client.head("/api/v1/stats").status_code == 401
+    assert client.post("/api/v1/simulate", json={}).status_code == 401
+    assert client.post("/login", data={"admin_key": "wrong"}).status_code == 200
+    response = client.post("/login", data={"admin_key": aws_env["settings"].admin_api_key}, follow_redirects=True)
+    assert b"Event activity" in response.data
+    assert b"Run simulation" not in response.data
+    assert client.post("/api/v1/simulate", json={}).status_code == 403
     assert client.get("/api/v1/stats").status_code == 200
     assert client.get("/api/v1/devices").status_code == 200
     assert client.get("/api/v1/queues").status_code == 200
     assert client.get("/api/v1/audit-logs").status_code == 200
     assert client.get("/api/v1/reconciliations").status_code == 200
+    client.post("/logout")
+    assert client.get("/api/v1/events").status_code == 401

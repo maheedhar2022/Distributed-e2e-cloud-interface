@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Overview{% endblock %} | APEX EventHub</title>
+<link rel="stylesheet" href="/static/css/dashboard.css">
+{% block assets %}{% endblock %}
+</head>
+<body>
+<header><div class="wrap row">
+  <a class="brand" href="/"><svg aria-hidden="true" width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="#5046df"/><path d="M6 18h5l4-10 5 18 3-8h5" stroke="white" stroke-width="2.5" fill="none" stroke-linejoin="round"/></svg>APEX EventHub</a>
+  <span class="tag">{{ app_env }}</span>
+  {% if session.get('admin_authenticated') %}
+  <form class="end" method="post" action="/logout"><button>Sign out</button></form>
+  {% endif %}
+</div></header>
+<main class="wrap">{% block content %}{% endblock %}</main>
+</body></html>
