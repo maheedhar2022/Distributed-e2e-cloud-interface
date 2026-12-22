@@ -2,6 +2,8 @@
 
 **RelayGrid** simulates geographically distributed IoT edge devices transmitting sensor telemetry to a centralized, fault-tolerant ingestion and reconciliation platform.
 
+[Deploy a private AWS demo in Mumbai](infra/DEPLOY.md)
+
 ## Key Capabilities
 
 - **Versioned Event Contract (`v1.0`) — Dual Validation:** Strict JSON Schema Draft 2020-12 **and** Pydantic v2 validation with UTC timestamp normalization, payload size enforcement (`MAX_EVENT_PAYLOAD_BYTES` / `MAX_CONTENT_LENGTH`), and canonical failure classification (`INVALID_JSON`, `OVERSIZED_PAYLOAD`, `UNSUPPORTED_SCHEMA_VERSION`, `MISSING_FIELD`, `INVALID_TIMESTAMP`, `INVALID_TYPE`, `UNEXPECTED_FIELD`, `INVALID_VALUE_RANGE`).

@@ -18,7 +18,7 @@ class SNSAlertService:
         self.settings = settings
         self.throttle_seconds = settings.sns_throttle_seconds
         self._last_sent: Dict[str, float] = {}
-        self._topic_arn: Optional[str] = None
+        self._topic_arn: Optional[str] = settings.sns_topic_arn
 
     def get_topic_arn(self) -> str:
         if self._topic_arn:

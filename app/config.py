@@ -39,6 +39,7 @@ class Settings:
     sqs_queue_name: str = os.getenv("SQS_QUEUE_NAME", "relaygrid-events-queue")
     sqs_dlq_name: str = os.getenv("SQS_DLQ_NAME", "relaygrid-events-dlq")
     s3_bucket_name: str = os.getenv("S3_BUCKET_NAME", "relaygrid-archive")
+    sns_topic_arn: Optional[str] = os.getenv("SNS_TOPIC_ARN") or None
     sns_topic_name: str = os.getenv("SNS_TOPIC_NAME", "relaygrid-alerts")
     sns_alert_queue_name: str = os.getenv("SNS_ALERT_QUEUE_NAME", "relaygrid-alerts-inbox")
 
