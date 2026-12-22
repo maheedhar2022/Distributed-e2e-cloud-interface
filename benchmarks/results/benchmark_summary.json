@@ -1,57 +1,254 @@
 {
-  "generated_at_utc": "2026-12-21T05:48:09.211558+00:00",
-  "environment": "Local Windows Python 3.11.5 + Moto Server (in-memory emulator)",
+  "generated_at_utc": "2026-12-22T05:10:41.873624+00:00",
+  "environment": "Local Windows Python 3.11.5 + Moto Server",
+  "worker_unavailable_probe": {
+    "event_id": "probe-30a2fd03e5d3473486e0e411dc8f5ff6",
+    "outcome": "PROCESSED",
+    "http_ack_ms": 31.0,
+    "observed_end_to_end_ms": 2734.0,
+    "worker_start_to_result_ms": 609.0
+  },
+  "online_probe": {
+    "event_id": "probe-1dff4ba0d26647cba4b797aa4afe23a0",
+    "outcome": "PROCESSED",
+    "http_ack_ms": 63.0,
+    "observed_end_to_end_ms": 594.0,
+    "worker_start_to_result_ms": null
+  },
   "workload": {
     "locust_users": 10,
     "spawn_rate": 5,
     "duration_sec": 10
   },
-  "simulator_mixed_run": {
-    "total": 35,
-    "accepted": 31,
-    "rejected": 4,
+  "simulator_simultaneous_run": {
+    "total": 40,
+    "accepted": 32,
+    "rejected": 8,
     "buffered": 0,
     "unauthorized": 0,
+    "rejection_classes": {
+      "UNEXPECTED_FIELD": 1,
+      "INVALID_VALUE_RANGE": 2,
+      "MISSING_FIELD": 1,
+      "INVALID_TIMESTAMP": 1,
+      "UNSUPPORTED_SCHEMA_VERSION": 2,
+      "INVALID_JSON": 1
+    },
+    "workers": 1,
+    "buffered_in_db": 0
+  },
+  "simulator_concurrent_duplicates_run": {
+    "total": 24,
+    "accepted": 24,
+    "rejected": 0,
+    "buffered": 0,
+    "unauthorized": 0,
+    "rejection_classes": {},
+    "workers": 4,
     "buffered_in_db": 0
   },
   "system_stats_after_drain": {
+    "delay_and_ordering": {
+      "avg_delay_seconds": 11.73,
+      "delay_threshold_seconds": 30,
+      "delayed_events": 54,
+      "devices_with_gaps": [
+        {
+          "device_id": "edge-ap-south-03",
+          "last_sequence": 16,
+          "missing_sequences": [
+            4,
+            7,
+            9,
+            12,
+            15
+          ],
+          "reconciliation_status": "GAP_OPEN"
+        },
+        {
+          "device_id": "edge-eu-west-02",
+          "last_sequence": 11,
+          "missing_sequences": [
+            6,
+            7,
+            10
+          ],
+          "reconciliation_status": "GAP_OPEN"
+        },
+        {
+          "device_id": "edge-us-east-01",
+          "last_sequence": 10,
+          "missing_sequences": [
+            4
+          ],
+          "reconciliation_status": "GAP_OPEN"
+        }
+      ],
+      "gaps_detected": 8,
+      "gaps_filled": 6,
+      "max_delay_seconds": 177.83,
+      "on_time": 444,
+      "open_sequence_gaps": 9,
+      "out_of_order_events": 11,
+      "outside_window": 0,
+      "reconciliation_window_seconds": 300,
+      "within_window": 56
+    },
+    "duplicates": {
+      "by_device": [
+        {
+          "count": 14,
+          "device_id": "locust-edge-a7ff03"
+        },
+        {
+          "count": 12,
+          "device_id": "edge-us-east-01"
+        },
+        {
+          "count": 11,
+          "device_id": "locust-edge-34c10e"
+        },
+        {
+          "count": 10,
+          "device_id": "edge-eu-west-02"
+        },
+        {
+          "count": 9,
+          "device_id": "locust-edge-0c8b14"
+        },
+        {
+          "count": 8,
+          "device_id": "locust-edge-4fe26c"
+        },
+        {
+          "count": 7,
+          "device_id": "locust-edge-ba3c16"
+        },
+        {
+          "count": 7,
+          "device_id": "locust-edge-b40621"
+        },
+        {
+          "count": 7,
+          "device_id": "locust-edge-0f1253"
+        },
+        {
+          "count": 7,
+          "device_id": "locust-edge-75f0a7"
+        }
+      ],
+      "duplicate_rate_pct": 20.4,
+      "payload_drifts_prevented": 86,
+      "top_events": [
+        {
+          "count": 3,
+          "event_id": "evt-e8f5ee91-abf3-4497-95ea-ad6ed4846c9e"
+        },
+        {
+          "count": 3,
+          "event_id": "evt-a3eb2b9c-7785-4dc4-a6b9-a537a9859057"
+        },
+        {
+          "count": 3,
+          "event_id": "evt-f8b38232-efd8-4d4b-8d5b-4b3e5ed4b032"
+        },
+        {
+          "count": 3,
+          "event_id": "evt-66ad77c1-3d0e-48d3-bae5-2c18e3f5d886"
+        },
+        {
+          "count": 3,
+          "event_id": "evt-39cb5087-c3a8-4bb4-ab1c-b44afbe52eca"
+        },
+        {
+          "count": 3,
+          "event_id": "evt-9ad84f13-2361-4914-81ed-b82c17011591"
+        },
+        {
+          "count": 2,
+          "event_id": "evt-357726f7-2c69-4129-8da6-442d0fca30f4"
+        },
+        {
+          "count": 2,
+          "event_id": "evt-058c9876-2be3-4fc2-b18a-12000add9536"
+        },
+        {
+          "count": 2,
+          "event_id": "evt-26c0dee5-d33a-4208-a48c-46c30c8c309e"
+        },
+        {
+          "count": 2,
+          "event_id": "evt-75f5719b-d5d5-4d6c-932d-7d4c64a853b3"
+        }
+      ],
+      "total_duplicates": 102,
+      "unique_duplicated_events": 78
+    },
     "latency_ms": {
-      "avg": 17100.57,
-      "p50": 16841.03,
-      "p95": 32071.44,
-      "p99": 33934.85
+      "avg": 39805.78,
+      "p50": 41193.06,
+      "p95": 72052.9,
+      "p99": 74832.99
+    },
+    "malformed": {
+      "by_failure_class": {
+        "INVALID_JSON": 1,
+        "INVALID_TIMESTAMP": 1,
+        "INVALID_VALUE_RANGE": 2,
+        "MISSING_FIELD": 1,
+        "UNEXPECTED_FIELD": 1,
+        "UNSUPPORTED_SCHEMA_VERSION": 2
+      },
+      "by_validator": {
+        "json_parser": 1,
+        "json_schema+pydantic": 7
+      },
+      "rejection_rate_pct": 1.57,
+      "total_rejected": 8
     },
     "outcome_distribution": {
-      "DELAYED": 14,
-      "DUPLICATE": 16,
-      "MALFORMED": 4,
-      "OUT_OF_ORDER": 5,
-      "PROCESSED": 78
+      "DELAYED": 50,
+      "DUPLICATE": 102,
+      "MALFORMED": 8,
+      "OUT_OF_ORDER": 11,
+      "PROCESSED": 337
     },
     "summary": {
-      "active_devices": 13,
-      "delayed": 14,
+      "active_devices": 15,
+      "avg_delay_seconds": 11.73,
+      "delay_threshold_seconds": 30,
+      "delayed": 54,
       "dlq_backlog": 0,
-      "duplicates": 16,
+      "duplicate_rate_pct": 20.4,
+      "duplicates": 102,
       "gaps_detected": 8,
-      "malformed": 4,
-      "out_of_order": 5,
-      "processed_in_order": 78,
+      "gaps_filled": 6,
+      "malformed": 8,
+      "malformed_rate_pct": 1.57,
+      "max_delay_seconds": 177.83,
+      "open_sequence_gaps": 9,
+      "out_of_order": 11,
+      "outside_window": 0,
+      "payload_drifts_prevented": 86,
+      "processed_in_order": 337,
       "processing_failures": 0,
-      "queue_backlog": 5,
-      "total_received": 117,
-      "unique_events_stored": 98
+      "queue_backlog": 0,
+      "reconciliation_window_seconds": 300,
+      "total_received": 508,
+      "unique_duplicated_events": 78,
+      "unique_events_stored": 398,
+      "within_window": 56
     },
     "time_series": [
       {
-        "bucket": "2026-12-21T05:47",
-        "ingested": 98,
-        "processed": 79
+        "bucket": "2026-12-22T05:09",
+        "ingested": 398,
+        "processed": 197
       },
       {
-        "bucket": "2026-12-21T05:48",
+        "bucket": "2026-12-22T05:10",
         "ingested": 0,
-        "processed": 19
+        "processed": 201
       }
     ]
   },
@@ -59,98 +256,98 @@
     {
       "Type": "POST",
       "Name": "/api/v1/events [delayed]",
-      "Request Count": "9",
+      "Request Count": "36",
       "Failure Count": "0",
-      "Median Response Time": "680.0",
-      "Average Response Time": "575.2099777776797",
-      "Min Response Time": "337.76700000089477",
-      "Max Response Time": "801.191700000345",
-      "Average Content Size": "237.0",
-      "Requests/s": "1.0473745159615093",
+      "Median Response Time": "72",
+      "Average Response Time": "84.34456111111406",
+      "Min Response Time": "22.80739999969228",
+      "Max Response Time": "325.3297000001112",
+      "Average Content Size": "237.66666666666666",
+      "Requests/s": "3.981377183387187",
       "Failures/s": "0.0",
-      "50%": "680",
-      "66%": "710",
-      "75%": "720",
-      "80%": "750",
-      "90%": "800",
-      "95%": "800",
-      "98%": "800",
-      "99%": "800",
-      "99.9%": "800",
-      "99.99%": "800",
-      "100%": "800"
+      "50%": "75",
+      "66%": "79",
+      "75%": "88",
+      "80%": "90",
+      "90%": "140",
+      "95%": "210",
+      "98%": "330",
+      "99%": "330",
+      "99.9%": "330",
+      "99.99%": "330",
+      "100%": "330"
     },
     {
       "Type": "POST",
       "Name": "/api/v1/events [duplicate]",
-      "Request Count": "15",
+      "Request Count": "72",
       "Failure Count": "0",
-      "Median Response Time": "750.0",
-      "Average Response Time": "803.1792266665434",
-      "Min Response Time": "657.516499999474",
-      "Max Response Time": "1153.0198999989807",
-      "Average Content Size": "237.0",
-      "Requests/s": "1.7456241932691823",
+      "Median Response Time": "67",
+      "Average Response Time": "72.33193333332919",
+      "Min Response Time": "26.30719999979192",
+      "Max Response Time": "137.82690000061848",
+      "Average Content Size": "237.70833333333334",
+      "Requests/s": "7.962754366774374",
       "Failures/s": "0.0",
-      "50%": "750",
-      "66%": "790",
-      "75%": "850",
-      "80%": "880",
-      "90%": "1000",
-      "95%": "1200",
-      "98%": "1200",
-      "99%": "1200",
-      "99.9%": "1200",
-      "99.99%": "1200",
-      "100%": "1200"
+      "50%": "67",
+      "66%": "82",
+      "75%": "97",
+      "80%": "100",
+      "90%": "110",
+      "95%": "130",
+      "98%": "130",
+      "99%": "140",
+      "99.9%": "140",
+      "99.99%": "140",
+      "100%": "140"
     },
     {
       "Type": "POST",
       "Name": "/api/v1/events [valid]",
-      "Request Count": "68",
+      "Request Count": "299",
       "Failure Count": "0",
-      "Median Response Time": "750.0",
-      "Average Response Time": "744.8350235295841",
-      "Min Response Time": "280.6918999995105",
-      "Max Response Time": "1478.1867999990936",
-      "Average Content Size": "237.01470588235293",
-      "Requests/s": "7.913496342820293",
+      "Median Response Time": "70",
+      "Average Response Time": "78.14067324414945",
+      "Min Response Time": "16.29979999961506",
+      "Max Response Time": "283.3113999995476",
+      "Average Content Size": "237.7391304347826",
+      "Requests/s": "33.067549384243584",
       "Failures/s": "0.0",
-      "50%": "750",
-      "66%": "780",
-      "75%": "820",
-      "80%": "840",
-      "90%": "890",
-      "95%": "970",
-      "98%": "1400",
-      "99%": "1500",
-      "99.9%": "1500",
-      "99.99%": "1500",
-      "100%": "1500"
+      "50%": "70",
+      "66%": "81",
+      "75%": "91",
+      "80%": "96",
+      "90%": "130",
+      "95%": "160",
+      "98%": "240",
+      "99%": "280",
+      "99.9%": "280",
+      "99.99%": "280",
+      "100%": "280"
     },
     {
       "Type": "",
       "Name": "Aggregated",
-      "Request Count": "92",
+      "Request Count": "407",
       "Failure Count": "0",
-      "Median Response Time": "750.0",
-      "Average Response Time": "737.7539108696628",
-      "Min Response Time": "280.6918999995105",
-      "Max Response Time": "1478.1867999990936",
-      "Average Content Size": "237.0108695652174",
-      "Requests/s": "10.706495052050984",
+      "Median Response Time": "70",
+      "Average Response Time": "77.66182972973094",
+      "Min Response Time": "16.29979999961506",
+      "Max Response Time": "325.3297000001112",
+      "Average Content Size": "237.72727272727272",
+      "Requests/s": "45.01168093440514",
       "Failures/s": "0.0",
-      "50%": "750",
-      "66%": "780",
-      "75%": "800",
-      "80%": "830",
-      "90%": "880",
-      "95%": "1000",
-      "98%": "1400",
-      "99%": "1500",
-      "99.9%": "1500",
-      "99.99%": "1500",
-      "100%": "1500"
+      "50%": "70",
+      "66%": "81",
+      "75%": "91",
+      "80%": "96",
+      "90%": "120",
+      "95%": "150",
+      "98%": "210",
+      "99%": "270",
+      "99.9%": "330",
+      "99.99%": "330",
+      "100%": "330"
     }
   ]
 }

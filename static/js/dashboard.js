@@ -9,9 +9,29 @@ let timer;
 
 function element(tag, text, className = "") {
   const node = document.createElement(tag);
-  node.textContent = text ?? "â€”";
+  node.textContent = text ?? "—";
   node.className = className;
   return node;
+}
+
+function kvList(container, pairs) {
+  container.replaceChildren(...pairs.map(([label, value]) => {
+    const wrap = document.createElement("div");
+    wrap.append(element("dt", label), element("dd", value ?? "—"));
+    return wrap;
+  }));
+}
+
+function chipList(container, emptyText, items, badgeClass = "tag") {
+  container.replaceChildren();
+  if (!items.length) {
+    container.append(element("small", emptyText));
+    return;
+  }
+  for (const [label, value] of items) {
+    const chip = element("span", label + ": " + value, badgeClass);
+    container.append(chip);
+  }
 }
 
 async function api(path, options = {}) {
@@ -31,11 +51,66 @@ function stats(data) {
   const s = data.summary;
   operations.update(data);
   document.querySelectorAll("[data-stat]").forEach(node => {
-    node.textContent = s[node.dataset.stat] ?? "â€”";
+    node.textContent = s[node.dataset.stat] ?? "—";
   });
+
+  // 1. Duplicate Payload Handling card
+  const dup = data.duplicates || {};
+  $("dup-rate-tag").textContent = (dup.duplicate_rate_pct ?? s.duplicate_rate_pct ?? 0) + "% dup rate";
+  $("dup-rate-tag").className = (dup.total_duplicates ?? s.duplicates ?? 0) > 0 ? "tag warn" : "tag good";
+  kvList($("dup-stats"), [
+    ["Duplicates", dup.total_duplicates ?? s.duplicates ?? 0],
+    ["Unique events", dup.unique_duplicated_events ?? s.unique_duplicated_events ?? 0],
+    ["Drifts blocked", dup.payload_drifts_prevented ?? s.payload_drifts_prevented ?? 0],
+  ]);
+  chipList(
+    $("dup-breakdown"),
+    "No duplicate deliveries detected.",
+    (dup.by_device || []).slice(0, 4).map(d => [d.device_id, d.count]),
+    "tag warn"
+  );
+
+  // 2. Delayed & Out-of-Order Handling card
+  const delay = data.delay_and_ordering || {};
+  const openGaps = delay.open_sequence_gaps ?? s.open_sequence_gaps ?? 0;
+  $("gap-status-tag").textContent = openGaps + " open gap" + (openGaps === 1 ? "" : "s");
+  $("gap-status-tag").className = openGaps > 0 ? "tag warn" : "tag good";
+  kvList($("delay-stats"), [
+    ["Delayed", delay.delayed_events ?? s.delayed ?? 0],
+    ["Out of order", delay.out_of_order_events ?? s.out_of_order ?? 0],
+    ["Gaps filled", delay.gaps_filled ?? s.gaps_filled ?? 0],
+    ["Window", (delay.reconciliation_window_seconds ?? s.reconciliation_window_seconds ?? 300) + "s"],
+    ["Avg / max delay", (delay.avg_delay_seconds ?? 0) + "s / " + (delay.max_delay_seconds ?? 0) + "s"],
+    ["Outside window", delay.outside_window ?? s.outside_window ?? 0],
+  ]);
+  chipList(
+    $("gap-breakdown"),
+    "No open sequence gaps.",
+    (delay.devices_with_gaps || []).slice(0, 3).map(d => [d.device_id, "missing [" + d.missing_sequences.slice(0, 4).join(",") + "]"]),
+    "tag warn"
+  );
+
+  // 3. Malformed Payload Handling card
+  const mal = data.malformed || {};
+  $("mal-rate-tag").textContent = (mal.rejection_rate_pct ?? s.malformed_rate_pct ?? 0) + "% rejected";
+  $("mal-rate-tag").className = (mal.total_rejected ?? s.malformed ?? 0) > 0 ? "tag warn" : "tag good";
+  kvList($("mal-stats"), [
+    ["Rejected", mal.total_rejected ?? s.malformed ?? 0],
+    ["Rejection rate", (mal.rejection_rate_pct ?? s.malformed_rate_pct ?? 0) + "%"],
+    ["Classes", Object.keys(mal.by_failure_class || {}).length],
+  ]);
+  chipList(
+    $("mal-breakdown"),
+    "No malformed payloads rejected.",
+    Object.entries(mal.by_failure_class || {}).slice(0, 6),
+    "tag bad"
+  );
+
   const metrics = {
     Processed: s.processed_in_order, Duplicates: s.duplicates, Malformed: s.malformed,
     Delayed: s.delayed, "Out of order": s.out_of_order, Gaps: s.gaps_detected,
+    "Gaps filled": s.gaps_filled ?? 0, "Within window": s.within_window ?? 0,
+    "Outside window": s.outside_window ?? 0,
     Failures: s.processing_failures, "Dead letters": s.dlq_backlog
   };
   for (const [key, value] of Object.entries(data.latency_ms)) {
@@ -64,6 +139,12 @@ function stats(data) {
 }
 
 const date = value => value?.slice(0, 19).replace("T", " ");
+function showDialog(title, payload) {
+  $("detail-title").textContent = title;
+  document.querySelector("pre").textContent = JSON.stringify(payload, null, 2);
+  document.querySelector("dialog").showModal();
+}
+
 function eventButton(id) {
   const button = element("button", id, "accent");
   button.onclick = async () => {
@@ -80,13 +161,102 @@ function eventButton(id) {
   return button;
 }
 
+function rejectionButton(item) {
+  const details = item.details || {};
+  const label = details.rejection_id || item.audit_id;
+  const button = element("button", label, "accent");
+  button.onclick = () => showDialog("Rejection details", item);
+  return button;
+}
+
 function eventRow(e) {
   const flags = e.anomalies || [];
   const outcome = flags.length ? flags.join(", ") : e.reconciliation_outcome || e.status || "Pending";
-  return [eventButton(e.event_id), e.device_id, e.sequence_number,
+  const dups = Number(e.duplicate_count || 0);
+  return [
+    eventButton(e.event_id),
+    e.device_id,
+    e.sequence_number,
     element("span", outcome.replaceAll("_", " ").toLowerCase(), outcome === "PROCESSED" ? "tag good" : "tag warn"),
-    e.processing_latency_ms, date(e.timestamp), date(e.processed_at)];
+    dups > 0 ? element("span", String(dups), "tag warn") : "0",
+    e.delay_seconds != null ? e.delay_seconds + "s" : "—",
+    e.processing_latency_ms,
+    date(e.timestamp),
+    date(e.processed_at),
+  ];
 }
+
+const views = [
+  {
+    headers: ["Event ID", "Device", "Sequence", "Outcome", "Dups", "Delay", "Queue wait (ms)", "Event UTC", "Processed UTC"],
+    row: eventRow, key: "items"
+  },
+  {
+    path: "devices",
+    headers: ["Device", "Sequence", "Status", "Dups", "Delayed", "OOO", "Missing", "Temp (°C)", "Last active"],
+    row: d => {
+      const status = d.reconciliation_status || ((d.missing_sequences || []).length ? "GAP_OPEN" : "HEALTHY");
+      return [
+        d.device_id,
+        d.last_sequence,
+        element("span", status.replaceAll("_", " ").toLowerCase(), status === "HEALTHY" ? "tag good" : "tag warn"),
+        d.duplicate_count ?? 0,
+        d.delayed_events_count ?? 0,
+        d.out_of_order_count ?? 0,
+        d.missing_sequences?.join(", ") || "None",
+        d.latest_payload?.temperature_c,
+        date(d.last_activity),
+      ];
+    },
+    key: "items"
+  },
+  {
+    path: "queues", headers: ["Alert", "Message"], key: "recent_alerts",
+    row: a => [a.subject || a.alert_type || "Alert", a.message || JSON.stringify(a)]
+  },
+  {
+    path: "audit-logs?limit=50", headers: ["Time", "Category", "Action", "Message"], key: "audit_logs",
+    row: a => [date(a.timestamp), a.category, a.action, a.message]
+  },
+  {
+    path: "admin/users", headers: ["Name", "Email", "Role", "Status", "Created", "Action"],
+    key: "items",
+    row: user => [user.name, user.email, user.role, user.status, user.created_at?.slice(0, 10), userAction(user)]
+  },
+  {
+    path: "reconciliations?limit=100",
+    headers: ["Event ID", "Device", "Seq", "Outcome", "Window", "Delay", "Flags", "Missing", "Reconciled (UTC)"],
+    key: "items",
+    row: r => [
+      eventButton(r.event_id),
+      r.device_id,
+      r.sequence_number,
+      element("span", r.outcome.toLowerCase().replaceAll("_", " "), r.outcome === "PROCESSED" ? "tag good" : "tag warn"),
+      r.window_status ? element("span", r.window_status.toLowerCase().replaceAll("_", " "), r.window_status === "ON_TIME" ? "tag good" : (r.window_status === "EXPIRED_WINDOW" ? "tag bad" : "tag warn")) : "—",
+      r.delay_seconds != null ? r.delay_seconds + "s" : "—",
+      r.anomalies?.join(", ") || "None",
+      r.missing_sequences?.join(", ") || "None",
+      date(r.reconciled_at),
+    ]
+  },
+  {
+    path: "rejections?limit=100",
+    headers: ["Rejection ID", "Class", "Validator", "HTTP", "Event / Device", "Bytes", "Time (UTC)"],
+    key: "items",
+    row: item => {
+      const d = item.details || {};
+      return [
+        rejectionButton(item),
+        element("span", (d.failure_class || "UNCLASSIFIED").toLowerCase().replaceAll("_", " "), "tag bad"),
+        d.validator || "—",
+        d.http_status ?? "—",
+        (item.event_id || "—") + " / " + (item.device_id || "—"),
+        d.payload_bytes ?? "—",
+        date(item.timestamp),
+      ];
+    }
+  }
+];
 
 function userAction(user) {
   const active = user.status === "active";
@@ -109,39 +279,6 @@ function userAction(user) {
   return button;
 }
 
-const views = [
-  {
-    headers: ["Event ID", "Device", "Sequence", "Outcome", "Queue wait (ms)", "Created", "Processed"],
-    row: eventRow, key: "items"
-  },
-  {
-    path: "devices", headers: ["Device", "Sequence", "Temp (Â°C)", "Humidity (%)", "Battery (%)", "Missing", "Last active"],
-    row: d => [d.device_id, d.last_sequence, d.latest_payload?.temperature_c,
-      d.latest_payload?.humidity_pct, d.latest_payload?.battery_pct,
-      d.missing_sequences?.join(", ") || "None", date(d.last_activity)], key: "items"
-  },
-  {
-    path: "queues", headers: ["Alert", "Message"], key: "recent_alerts",
-    row: a => [a.subject || a.alert_type || "Alert", a.message || JSON.stringify(a)]
-  },
-  {
-    path: "audit-logs?limit=30", headers: ["Time", "Category", "Action", "Message"], key: "audit_logs",
-    row: a => [date(a.timestamp), a.category, a.action, a.message]
-  },
-  {
-    path: "admin/users", headers: ["Name", "Email", "Role", "Status", "Created", "Action"],
-    key: "items",
-    row: user => [user.name, user.email, user.role, user.status, user.created_at?.slice(0, 10), userAction(user)]
-  },
-  {
-    path: "reconciliations?limit=100",
-    headers: ["Event ID", "Device", "Sequence", "Outcome", "Flags", "Missing", "Reconciled (UTC)"],
-    key: "items",
-    row: r => [eventButton(r.event_id), r.device_id, r.sequence_number,
-      element("span", r.outcome.toLowerCase().replaceAll("_", " "), r.outcome === "PROCESSED" ? "tag good" : "tag warn"),
-      r.anomalies?.join(", ") || "None", r.missing_sequences?.join(", ") || "None", date(r.reconciled_at)]
-  }
-];
 
 function renderTable(data) {
   const { headers, row, key } = views[view];
@@ -154,7 +291,7 @@ function renderTable(data) {
     row(item).forEach((value, index) => {
       const cell = document.createElement("td");
       if (headers[index] === "Message") cell.className = "message";
-      cell.append(value ?? "â€”");
+      cell.append(value ?? "—");
       tr.append(cell);
     });
     return tr;
@@ -167,7 +304,7 @@ function renderTable(data) {
   }
   if (view === 0) {
     const pages = Math.max(1, Math.ceil(data.total / data.page_size));
-    $("count").textContent = data.total + " events Â· Page " + page + " of " + pages;
+    $("count").textContent = data.total + " events · Page " + page + " of " + pages;
     $("prev").disabled = page <= 1;
     $("next").disabled = page >= pages;
   }
@@ -249,12 +386,19 @@ if ($("simulation")) {
     run.disabled = retry.disabled = true;
     $("result").textContent = flush ? "Retrying pending events..." : "Sending events...";
     try {
+      const payload = flush ? { action: "flush" } : {
+        scenario: $("scenario").value,
+        devices: $("sim-devices")?.valueAsNumber || 3,
+        events_per_device: $("sim-events")?.valueAsNumber || 5,
+        workers: Number($("sim-workers")?.value || 1),
+        duplicate_rate: Number($("sim-dup-rate")?.value || 0),
+        delay_rate: Number($("sim-delay-rate")?.value || 0),
+        out_of_order_rate: Number($("sim-ooo-rate")?.value || 0),
+        malformed_rate: Number($("sim-mal-rate")?.value || 0),
+      };
       const response = await api(flush ? "simulate/buffer" : "simulate", {
-        method: "POST", headers: {"Content-Type":"application/json"},
-        body: JSON.stringify(flush ? {action:"flush"} : {
-          scenario: $("scenario").value, devices: $("sim-devices").valueAsNumber,
-          events_per_device: $("sim-events").valueAsNumber
-        })
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
       });
       if (flush) {
         bufferCount(response.remaining);

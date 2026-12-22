@@ -239,13 +239,74 @@ def update_portal_device_api(device_id: str):
     device = repo.get_device(device_id)
     if not device or device.get("owner_user_id") != user["user_id"]:
         return jsonify({"error": "Not Found"}), 404
-    body = request.get_json(silent=True) or {}
-    status = body.get("status")
-    if status not in {"active", "inactive"}:
-        return _error("status must be active or inactive.")
-    repo.device_table.update_item(Key={"device_id": device_id}, UpdateExpression="SET #s = :s", ConditionExpression="owner_user_id = :uid", ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":s": status, ":uid": user["user_id"]})
+    body = _json_dict()
+    updates = []
+    expr_names: Dict[str, str] = {}
+    expr_values: Dict[str, Any] = {":uid": user["user_id"]}
+    result: Dict[str, Any] = {"device_id": device_id}
+
+    if "status" in body:
+        status = body.get("status")
+        if status not in {"active", "inactive"}:
+            return _error("status must be active or inactive.")
+        updates.append("#s = :s")
+        expr_names["#s"] = "status"
+        expr_values[":s"] = status
+        result["status"] = status
+
+    if "name" in body:
+        clean_name = " ".join(str(body.get("name", "")).strip().split())
+        if not 2 <= len(clean_name) <= 80:
+            return _error("Device name must be between 2 and 80 characters.")
+        updates.append("#n = :n")
+        expr_names["#n"] = "device_name"
+        expr_values[":n"] = clean_name
+        result["device_name"] = clean_name
+
+    if not updates:
+        return _error("Provide status and/or name to update.")
+
+    repo.device_table.update_item(
+        Key={"device_id": device_id},
+        UpdateExpression="SET " + ", ".join(updates),
+        ConditionExpression="owner_user_id = :uid",
+        ExpressionAttributeNames=expr_names,
+        ExpressionAttributeValues=expr_values,
+    )
     repo.save_local_device(device_id)
-    return jsonify({"device_id": device_id, "status": status})
+    if "device_name" in result:
+        repo.record_audit_log("DEVICE", "RENAMED", f"Device renamed to {result['device_name']}", device_id=device_id, details={"user_id": user["user_id"]})
+    return jsonify(result)
+
+
+@account_bp.route("/api/v1/portal/devices/<device_id>/rotate-key", methods=["POST"])
+def rotate_device_key_api(device_id: str):
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    repo = _repo()
+    device = repo.get_device(device_id)
+    if not device or device.get("owner_user_id") != user["user_id"]:
+        return jsonify({"error": "Not Found"}), 404
+    new_key = secrets.token_urlsafe(32)
+    new_hash = hashlib.sha256(new_key.encode("utf-8")).hexdigest()
+    repo.device_table.update_item(
+        Key={"device_id": device_id},
+        UpdateExpression="SET device_api_key_hash = :h, key_rotated_at = :t",
+        ConditionExpression="owner_user_id = :uid",
+        ExpressionAttributeValues={
+            ":h": new_hash,
+            ":t": datetime.now(timezone.utc).isoformat(),
+            ":uid": user["user_id"],
+        },
+    )
+    repo.save_local_device(device_id)
+    repo.record_audit_log("DEVICE", "KEY_ROTATED", "Device API key rotated", device_id=device_id, details={"user_id": user["user_id"]})
+    return jsonify({
+        "device_id": device_id,
+        "device_api_key": new_key,
+        "api_key_notice": "Copy this new key now. Your previous key is no longer valid.",
+    }), 200
 
 
 @account_bp.route("/api/v1/portal/devices/<device_id>/events", methods=["GET"])
@@ -394,6 +455,26 @@ def portal_notifications_api():
     if not user:
         return jsonify({"error": "Unauthorized"}), 401
     return jsonify({"items": _repo().list_notifications(user["user_id"], limit=100)})
+
+
+@account_bp.route("/api/v1/portal/notifications/<notification_id>/read", methods=["POST"])
+def mark_notification_read_api(notification_id: str):
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    updated = _repo().mark_notification_read(user["user_id"], notification_id)
+    if not updated:
+        return jsonify({"error": "Not Found"}), 404
+    return jsonify({"notification_id": notification_id, "read": True})
+
+
+@account_bp.route("/api/v1/portal/notifications/read-all", methods=["POST"])
+def mark_all_notifications_read_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    count = _repo().mark_all_notifications_read(user["user_id"])
+    return jsonify({"updated": count})
 
 
 @account_bp.route("/api/v1/admin/users", methods=["GET"])
