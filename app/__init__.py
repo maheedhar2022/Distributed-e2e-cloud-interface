@@ -7,7 +7,7 @@ from flask import Flask, g, jsonify, redirect, render_template, request, session
 
 from app.config import Settings, get_settings
 from app.logging_config import configure_logging
-from app.routes.api import api_bp
+from app.routes.api import SCENARIOS, api_bp
 from app.routes.accounts import account_bp
 from app.services.aws_clients import AWSClientBundle
 from app.services.ddb_service import DynamoDBRepository
@@ -118,6 +118,6 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     @app.route("/dashboard", methods=["GET"])
     def dashboard():
-        return render_template("index.html", app_env=settings.app_env)
+        return render_template("index.html", app_env=settings.app_env, scenarios=SCENARIOS)
 
     return app

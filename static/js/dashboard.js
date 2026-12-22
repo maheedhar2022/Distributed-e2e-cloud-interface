@@ -1,285 +1,250 @@
-let currentPage = 1;
-let charts = {};
-const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+"use strict";
 
-function showError(msg) {
-  const el = document.getElementById("error-banner");
-  if (!msg) {
-    el.classList.add("hidden");
-    el.textContent = "";
-  } else {
-    el.classList.remove("hidden");
-    el.textContent = msg;
+const $ = id => document.getElementById(id);
+const tabs = [...document.querySelectorAll("[data-view]")];
+let view = 0;
+let page = 1;
+let request;
+let timer;
+
+function element(tag, text, className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text ?? "—";
+  node.className = className;
+  return node;
+}
+
+async function api(path, options = {}) {
+  const response = await fetch("/api/v1/" + path, options);
+  if (response.status === 401) {
+    location.replace("/login");
+    throw new Error("Please sign in again.");
   }
-}
-
-async function fetchJSON(url, opts = {}) {
-  const resp = await fetch(url, opts);
-  if (!resp.ok) {
-    throw new Error(`HTTP ${resp.status} on ${url}`);
+  const data = await response.json();
+  if (!response.ok && !(path === "health" && data.status === "degraded")) {
+    throw new Error(data.message || "Could not load " + path.split("?")[0]);
   }
-  return resp.json();
+  return data;
 }
 
-function outcomeBadge(outcome) {
-  const map = {
-    PROCESSED: "bg-emerald-950 text-emerald-300 border-emerald-800",
-    DUPLICATE: "bg-amber-950 text-amber-300 border-amber-800",
-    DELAYED: "bg-sky-950 text-sky-300 border-sky-800",
-    OUT_OF_ORDER: "bg-purple-950 text-purple-300 border-purple-800",
-    GAP_DETECTED: "bg-orange-950 text-orange-300 border-orange-800",
-  };
-  const cls = map[outcome] || "bg-slate-800 text-slate-300 border-slate-700";
-  return `<span class="px-2 py-0.5 rounded text-xs border ${cls}">${outcome || "PENDING"}</span>`;
-}
-
-async function loadHealth() {
-  const badge = document.getElementById("health-badge");
-  try {
-    const data = await fetchJSON("/api/v1/health");
-    badge.textContent = `System: ${data.status.toUpperCase()}`;
-    badge.className =
-      data.status === "healthy"
-        ? "px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-950 text-emerald-300 border border-emerald-800"
-        : "px-2.5 py-1 rounded-full text-xs font-medium bg-rose-950 text-rose-300 border border-rose-800";
-  } catch {
-    badge.textContent = "System: UNREACHABLE";
-    badge.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-rose-950 text-rose-300 border border-rose-800";
-  }
-}
-
-async function loadStats() {
-  const data = await fetchJSON("/api/v1/stats");
+function stats(data) {
   const s = data.summary;
-  const lat = data.latency_ms;
-
-  document.getElementById("kpi-total").textContent = s.total_received;
-  document.getElementById("kpi-processed").textContent = s.processed_in_order;
-  document.getElementById("kpi-duplicates").textContent = s.duplicates;
-  document.getElementById("kpi-malformed").textContent = s.malformed;
-  document.getElementById("kpi-delayed").textContent = s.delayed;
-  document.getElementById("kpi-ooo").textContent = s.out_of_order;
-  document.getElementById("kpi-backlog").textContent = s.queue_backlog;
-  document.getElementById("kpi-dlq").textContent = s.dlq_backlog;
-  document.getElementById("kpi-devices").textContent = s.active_devices;
-  document.getElementById("kpi-failures").textContent = s.processing_failures;
-  document.getElementById("kpi-avg-lat").textContent = lat.avg;
-  document.getElementById("kpi-p95-lat").textContent = lat.p95;
-
-  renderCharts(data);
-}
-
-function renderCharts(data) {
-  const ts = data.time_series || [];
-  const labels = ts.map((x) => x.bucket.slice(11));
-  const ing = ts.map((x) => x.ingested);
-  const proc = ts.map((x) => x.processed);
-
-  if (charts.ts) charts.ts.destroy();
-  charts.ts = new Chart(document.getElementById("chart-timeseries"), {
-    type: "line",
-    data: {
-      labels,
-      datasets: [
-        { label: "Ingested", data: ing, borderColor: "#6366f1", tension: 0.3 },
-        { label: "Processed", data: proc, borderColor: "#10b981", tension: 0.3 },
-      ],
-    },
-    options: { plugins: { legend: { labels: { color: "#716e84" } } }, scales: { x: { ticks: { color: "#858398" } }, y: { ticks: { color: "#858398" } } } },
+  document.querySelectorAll("[data-stat]").forEach(node => {
+    node.textContent = s[node.dataset.stat] ?? "—";
   });
-
-  const dist = data.outcome_distribution || {};
-  if (charts.outcomes) charts.outcomes.destroy();
-  charts.outcomes = new Chart(document.getElementById("chart-outcomes"), {
-    type: "doughnut",
-    data: {
-      labels: Object.keys(dist),
-      datasets: [{ data: Object.values(dist), backgroundColor: ["#10b981", "#f59e0b", "#0ea5e9", "#a855f7", "#f43f5e"] }],
-    },
-    options: { plugins: { legend: { labels: { color: "#716e84" } } } },
-  });
-
-  const lat = data.latency_ms || {};
-  if (charts.latency) charts.latency.destroy();
-  charts.latency = new Chart(document.getElementById("chart-latency"), {
-    type: "bar",
-    data: {
-      labels: ["Avg", "P50", "P95", "P99"],
-      datasets: [{ label: "Latency (ms)", data: [lat.avg, lat.p50, lat.p95, lat.p99], backgroundColor: "#6366f1" }],
-    },
-    options: { plugins: { legend: { labels: { color: "#716e84" } } }, scales: { x: { ticks: { color: "#858398" } }, y: { ticks: { color: "#858398" } } } },
-  });
-
-  if (charts.queues) charts.queues.destroy();
-  charts.queues = new Chart(document.getElementById("chart-queues"), {
-    type: "bar",
-    data: {
-      labels: ["Main Queue Backlog", "DLQ Backlog"],
-      datasets: [{ label: "Messages", data: [data.summary.queue_backlog, data.summary.dlq_backlog], backgroundColor: ["#3b82f6", "#f43f5e"] }],
-    },
-    options: { plugins: { legend: { labels: { color: "#716e84" } } }, scales: { x: { ticks: { color: "#858398" } }, y: { ticks: { color: "#858398" } } } },
-  });
-}
-
-async function loadEvents(page = 1) {
-  currentPage = page;
-  const q = encodeURIComponent(document.getElementById("event-search").value.trim());
-  const outcome = encodeURIComponent(document.getElementById("event-outcome-filter").value);
-  const data = await fetchJSON(`/api/v1/events?page=${page}&page_size=15&q=${q}&outcome=${outcome}`);
-
-  document.getElementById("events-total-label").textContent = `${data.total} event(s)`;
-  document.getElementById("page-indicator").textContent = `Page ${data.page}`;
-  const tbody = document.getElementById("events-tbody");
-  if (!data.items.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">No events found.</td></tr>`;
-    return;
+  const metrics = {
+    Processed: s.processed_in_order, Duplicates: s.duplicates, Malformed: s.malformed,
+    Delayed: s.delayed, "Out of order": s.out_of_order, Gaps: s.gaps_detected,
+    Failures: s.processing_failures, "Dead letters": s.dlq_backlog
+  };
+  for (const [key, value] of Object.entries(data.latency_ms)) {
+    metrics[key.toUpperCase() + " latency"] = value + " ms";
   }
-  tbody.innerHTML = data.items
-    .map(
-      (e) => `
-      <tr class="hover:bg-slate-800/50 cursor-pointer" onclick="openEventModal('${e.event_id}')">
-        <td class="px-4 py-2.5 font-mono text-xs text-indigo-300">${e.event_id}</td>
-        <td class="px-4 py-2.5 text-xs">${e.device_id}</td>
-        <td class="px-4 py-2.5 text-xs">${e.sequence_number}</td>
-        <td class="px-4 py-2.5 text-xs text-slate-400">${(e.timestamp || "").slice(0, 19)}</td>
-        <td class="px-4 py-2.5 text-xs text-slate-400">${(e.processed_at || "").slice(0, 19)}</td>
-        <td class="px-4 py-2.5">${outcomeBadge(e.reconciliation_outcome || e.status)}</td>
-        <td class="px-4 py-2.5 text-xs">${e.processing_latency_ms ?? "—"} ms</td>
-      </tr>`
-    )
-    .join("");
-}
+  $("details").replaceChildren(...Object.entries(metrics).map(([label, value]) =>
+    element("div", label + ": " + (value ?? "Unavailable"))));
 
-async function openEventModal(eventId) {
-  const data = await fetchJSON(`/api/v1/events/${eventId}`);
-  document.getElementById("event-modal-body").textContent = JSON.stringify(data, null, 2);
-  document.getElementById("event-modal").classList.remove("hidden");
-}
-
-function closeModal() {
-  document.getElementById("event-modal").classList.add("hidden");
-}
-
-async function loadDevices() {
-  const data = await fetchJSON("/api/v1/devices");
-  const tbody = document.getElementById("devices-tbody");
-  if (!data.items.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">No active devices yet.</td></tr>`;
-    return;
-  }
-  tbody.innerHTML = data.items
-    .map((d) => {
-      const p = d.latest_payload || {};
-      const miss = (d.missing_sequences || []).length
-        ? `<span class="px-2 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800 text-xs">${d.missing_sequences.join(", ")}</span>`
-        : `<span class="text-xs text-emerald-400">None</span>`;
-      return `
-        <tr class="hover:bg-slate-800/50">
-          <td class="px-4 py-2.5 font-mono text-xs text-indigo-300">${d.device_id}</td>
-          <td class="px-4 py-2.5 text-xs font-semibold">${d.last_sequence}</td>
-          <td class="px-4 py-2.5 text-xs">${p.temperature_c ?? "—"}</td>
-          <td class="px-4 py-2.5 text-xs">${p.humidity_pct ?? "—"}</td>
-          <td class="px-4 py-2.5 text-xs">${p.battery_pct ?? "—"}</td>
-          <td class="px-4 py-2.5">${miss}</td>
-          <td class="px-4 py-2.5 text-xs text-slate-400">${(d.last_activity || "").slice(0, 19)}</td>
-        </tr>`;
-    })
-    .join("");
-}
-
-async function loadAuditAndQueues() {
-  const [qData, aData] = await Promise.all([
-    fetchJSON("/api/v1/queues"),
-    fetchJSON("/api/v1/audit-logs?limit=30"),
-  ]);
-
-  const alertsEl = document.getElementById("sns-alerts-list");
-  if (!qData.recent_alerts.length) {
-    alertsEl.innerHTML = `<p class="text-slate-500">No SNS alerts in inbox.</p>`;
-  } else {
-    alertsEl.innerHTML = qData.recent_alerts
-      .map(
-        (a) => `<div class="p-2.5 rounded bg-slate-950 border border-slate-800">
-          <div class="font-semibold text-amber-300">${a.subject || a.alert_type || "Alert"}</div>
-          <div class="text-slate-400 mt-0.5">${a.message || JSON.stringify(a)}</div>
-        </div>`
-      )
-      .join("");
-  }
-
-  const auditsEl = document.getElementById("audit-logs-list");
-  if (!aData.audit_logs.length) {
-    auditsEl.innerHTML = `<p class="text-slate-500">No audit records yet.</p>`;
-  } else {
-    auditsEl.innerHTML = aData.audit_logs
-      .map(
-        (l) => `<div class="p-2.5 rounded bg-slate-950 border border-slate-800 flex justify-between gap-2">
-          <div><span class="text-indigo-400 font-semibold">[${l.category}]</span> ${l.action}: ${l.message}</div>
-          <div class="text-slate-500 shrink-0">${(l.timestamp || "").slice(11, 19)}</div>
-        </div>`
-      )
-      .join("");
+  const series = data.time_series;
+  const max = Math.max(1, ...series.flatMap(x => [x.ingested, x.processed]));
+  const chart = $("activity");
+  chart.replaceChildren();
+  if (!series.length) chart.textContent = "No event activity yet.";
+  for (const point of series) {
+    const minute = element("div", "", "minute");
+    const bars = element("div", "", "bars");
+    minute.title = point.bucket.replace("T", " ") + " UTC";
+    for (const key of ["ingested", "processed"]) {
+      const bar = element("span", "", key === "processed" ? "bar green" : "bar");
+      bar.style.height = (point[key] / max * 100) + "%";
+      bars.append(bar);
+    }
+    minute.append(point.ingested + " / " + point.processed, bars, point.bucket.slice(11));
+    chart.append(minute);
   }
 }
 
-async function loadAdminUsers() {
-  const data = await fetchJSON("/api/v1/admin/users");
-  document.getElementById("users-total").textContent = `${data.items.length} user(s)`;
-  const tbody = document.getElementById("admin-users-body");
-  tbody.innerHTML = data.items.length ? data.items.map((user) => `<tr><td class="px-4 py-3">${escapeHTML(user.name)}</td><td class="px-4 py-3">${escapeHTML(user.email)}</td><td class="px-4 py-3">${escapeHTML(user.role)}</td><td class="px-4 py-3">${escapeHTML(user.status)}</td><td class="px-4 py-3">${escapeHTML((user.created_at || "").slice(0, 10))}</td><td class="px-4 py-3"><button class="user-status-btn px-3 py-1 rounded-lg bg-slate-100 text-xs" data-user-id="${escapeHTML(user.user_id)}" data-status="${user.status === "active" ? "disabled" : "active"}">${user.status === "active" ? "Disable" : "Reactivate"}</button></td></tr>`).join("") : '<tr><td colspan="6" class="px-4 py-6 text-center text-slate-500">No user accounts have registered.</td></tr>';
-  tbody.querySelectorAll(".user-status-btn").forEach((button) => button.addEventListener("click", async () => {
+const date = value => value?.slice(0, 19).replace("T", " ");
+function eventButton(id) {
+  const button = element("button", id, "accent");
+  button.onclick = async () => {
+    button.disabled = true;
     try {
-      await fetchJSON(`/api/v1/admin/users/${encodeURIComponent(button.dataset.userId)}/status`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: button.dataset.status }) });
-      await loadAdminUsers();
-    } catch (err) { showError(`User update failed: ${err.message}`); }
-  }));
+      const data = await api("events/" + encodeURIComponent(id));
+      document.querySelector("pre").textContent = JSON.stringify(data, null, 2);
+      document.querySelector("dialog").showModal();
+    } catch (error) {
+      $("error").textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return button;
 }
 
-async function runSimulation(scenario) {
-  try {
-    showError("");
-    await fetchJSON("/api/v1/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scenario, devices: 3, events_per_device: 5 }),
-    });
-    setTimeout(refreshAll, 1200);
-  } catch (err) {
-    showError(`Simulation failed: ${err.message}`);
+function eventRow(e) {
+  const flags = e.anomalies || [];
+  const outcome = flags.length ? flags.join(", ") : e.reconciliation_outcome || e.status || "Pending";
+  return [eventButton(e.event_id), e.device_id, e.sequence_number,
+    element("span", outcome.replaceAll("_", " ").toLowerCase(), outcome === "PROCESSED" ? "tag good" : "tag warn"),
+    e.processing_latency_ms, date(e.timestamp), date(e.processed_at)];
+}
+
+function userAction(user) {
+  const active = user.status === "active";
+  const button = element("button", active ? "Disable" : "Reactivate");
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await api("admin/users/" + encodeURIComponent(user.user_id) + "/status", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: active ? "disabled" : "active" })
+      });
+      await refresh(false);
+    } catch (error) {
+      $("error").textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return button;
+}
+
+const views = [
+  {
+    headers: ["Event ID", "Device", "Sequence", "Outcome", "Latency (ms)", "Created", "Processed"],
+    row: eventRow, key: "items"
+  },
+  {
+    path: "devices", headers: ["Device", "Sequence", "Temp (°C)", "Humidity (%)", "Battery (%)", "Missing", "Last active"],
+    row: d => [d.device_id, d.last_sequence, d.latest_payload?.temperature_c,
+      d.latest_payload?.humidity_pct, d.latest_payload?.battery_pct,
+      d.missing_sequences?.join(", ") || "None", date(d.last_activity)], key: "items"
+  },
+  {
+    path: "queues", headers: ["Alert", "Message"], key: "recent_alerts",
+    row: a => [a.subject || a.alert_type || "Alert", a.message || JSON.stringify(a)]
+  },
+  {
+    path: "audit-logs?limit=30", headers: ["Time", "Category", "Action", "Message"], key: "audit_logs",
+    row: a => [date(a.timestamp), a.category, a.action, a.message]
+  },
+  {
+    path: "admin/users", headers: ["Name", "Email", "Role", "Status", "Created", "Action"],
+    key: "items",
+    row: user => [user.name, user.email, user.role, user.status, user.created_at?.slice(0, 10), userAction(user)]
   }
-}
+];
 
-async function refreshAll() {
-  try {
-    showError("");
-    await Promise.all([loadHealth(), loadStats(), loadEvents(currentPage), loadDevices(), loadAuditAndQueues(), loadAdminUsers()]);
-  } catch (err) {
-    showError(`Dashboard refresh error: ${err.message}`);
-  }
-}
-
-document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach((b) => {
-      b.className = "tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800";
+function renderTable(data) {
+  const { headers, row, key } = views[view];
+  const heading = document.createElement("tr");
+  heading.append(...headers.map(h => element("th", h)));
+  $("head").replaceChildren(heading);
+  const rows = data[key].map(item => {
+    const tr = document.createElement("tr");
+    row(item).forEach((value, index) => {
+      const cell = document.createElement("td");
+      if (headers[index] === "Message") cell.className = "message";
+      cell.append(value ?? "—");
+      tr.append(cell);
     });
-    btn.className = "tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white";
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.remove("hidden");
+    return tr;
   });
-});
-
-document.getElementById("refresh-btn").addEventListener("click", refreshAll);
-document.getElementById("prev-page").addEventListener("click", () => {
-  if (currentPage > 1) loadEvents(currentPage - 1);
-});
-document.getElementById("next-page").addEventListener("click", () => loadEvents(currentPage + 1));
-document.getElementById("event-search").addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    document.querySelector('[data-tab="events"]').click();
-    loadEvents(1).catch((err) => showError(`Event search failed: ${err.message}`));
+  $("rows").replaceChildren(...rows);
+  if (!rows.length) {
+    const cell = $("rows").insertRow().insertCell();
+    cell.colSpan = headers.length;
+    cell.textContent = view === 0 ? "No matching events." : "No records yet.";
   }
-});
+  if (view === 0) {
+    const pages = Math.max(1, Math.ceil(data.total / data.page_size));
+    $("count").textContent = data.total + " events · Page " + page + " of " + pages;
+    $("prev").disabled = page <= 1;
+    $("next").disabled = page >= pages;
+  }
+}
 
-refreshAll();
-setInterval(refreshAll, 8000);
+async function refresh(full = true) {
+  clearTimeout(timer);
+  request?.abort();
+  request = new AbortController();
+  const { signal } = request;
+  $("prev").disabled = $("next").disabled = true;
+  const params = new URLSearchParams({ page, page_size: 15, q: $("query").value.trim(), outcome: $("outcome").value });
+  const load = (path, render) => api(path, { signal }).then(data => {
+    if (!signal.aborted) render(data);
+  });
+  const jobs = [load(views[view].path || "events?" + params, data => {
+    if (!view && page > 1 && !data.items.length) {
+      page = 1;
+      refresh();
+      return;
+    }
+    renderTable(data);
+  })];
+  if (full) {
+    jobs.push(load("stats", stats), load("health", data => {
+      $("health").textContent = data.status;
+      $("health").className = data.status === "healthy" ? "tag good" : "tag warn";
+    }).catch(error => {
+      if (!signal.aborted) {
+        $("health").textContent = "Unreachable";
+        $("health").className = "tag warn";
+      }
+      throw error;
+    }));
+  }
+  const results = await Promise.allSettled(jobs);
+  if (signal.aborted) return;
+  const failure = results.find(r => r.status === "rejected");
+  $("error").textContent = failure ? "Refresh failed. " + failure.reason.message : "";
+  if (full && !failure) $("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+  timer = setTimeout(() => { if (!document.hidden) refresh(); }, 15000);
+}
+
+function switchView(index) {
+  view = index;
+  page = 1;
+  tabs.forEach((tab, i) => tab.setAttribute("aria-pressed", String(i === index)));
+  $("filters").hidden = $("pages").hidden = index !== 0;
+  $("head").replaceChildren();
+  $("rows").replaceChildren();
+  $("count").textContent = "";
+  $("prev").disabled = $("next").disabled = true;
+  refresh();
+}
+
+tabs.forEach((tab, i) => tab.onclick = () => switchView(i));
+$("refresh").onclick = () => refresh();
+$("prev").onclick = () => { page--; refresh(false); };
+$("next").onclick = () => { page++; refresh(false); };
+$("outcome").onchange = () => switchView(0);
+let debounce;
+$("query").oninput = () => {
+  clearTimeout(debounce);
+  debounce = setTimeout(() => { if (!view) switchView(0); }, 300);
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+
+if ($("simulation")) {
+  $("simulation").onsubmit = async event => {
+    event.preventDefault();
+    const button = $("simulation").querySelector("button");
+    button.disabled = true;
+    $("result").textContent = "Sending events…";
+    try {
+      const { result } = await api("simulate", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario: $("scenario").value })
+      });
+      $("result").textContent = result.accepted + " accepted · " + result.rejected +
+        " rejected · " + result.buffered + " buffered · " + result.unauthorized + " unauthorized";
+      setTimeout(() => refresh(), 1200);
+    } catch (error) {
+      $("result").textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+refresh();

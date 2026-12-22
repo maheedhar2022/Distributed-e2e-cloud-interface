@@ -15,6 +15,8 @@ from werkzeug.exceptions import BadRequest
 from app.auth.api_key import require_edge_api_key
 from app.schemas.events import EventEnvelope
 
+SCENARIOS = ("mixed", "normal", "duplicates", "malformed", "delayed", "out_of_order", "network_outage")
+
 logger = logging.getLogger(__name__)
 api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
@@ -357,8 +359,8 @@ def get_stats():
     )
 
     # Queue backlog
-    queue_backlog = 0
-    dlq_backlog = 0
+    queue_backlog = None
+    dlq_backlog = None
     try:
         q_url = sqs.get_queue_url(QueueName=settings.sqs_queue_name)["QueueUrl"]
         q_attrs = sqs.get_queue_attributes(
@@ -372,7 +374,7 @@ def get_stats():
         ).get("Attributes", {})
         dlq_backlog = int(dlq_attrs.get("ApproximateNumberOfMessages", 0))
     except Exception:
-        pass
+        logger.warning("Queue metrics unavailable", exc_info=True)
 
     # Time series grouped by minute (HH:MM UTC)
     bucket_ingested: Dict[str, int] = defaultdict(int)
@@ -441,20 +443,18 @@ def list_benchmarks():
 
 
 @api_bp.route("/simulate", methods=["POST"])
+@_admin_required
 def trigger_local_simulation():
     """Local-only endpoint to trigger edge simulation safely without exposing API keys in UI."""
     settings = _ctx()["settings"]
     if not settings.is_local:
         return jsonify({"error": "Forbidden", "message": "Simulation endpoint is local-only."}), 403
 
-    body = request.get_json(silent=True)
-    if body is None:
-        body = {}
+    body = request.get_json() if request.get_data() else {}
     if not isinstance(body, dict):
         return jsonify({"error": "Bad Request", "message": "Request body must be a JSON object."}), 400
     scenario = body.get("scenario", "mixed")
-    valid_scenarios = {"normal", "duplicates", "malformed", "delayed", "out_of_order", "mixed", "network_outage"}
-    if scenario not in valid_scenarios:
+    if scenario not in SCENARIOS:
         return jsonify({"error": "Bad Request", "message": "Unsupported simulation scenario."}), 400
     try:
         devices = min(10, max(1, int(body.get("devices", 3))))
@@ -471,8 +471,8 @@ def trigger_local_simulation():
         devices=devices,
         events_per_device=events_per_device,
         rate_per_sec=0,
-        scenario=scenario,
+        scenario="normal" if scenario == "network_outage" else scenario,
     )
     sim = EdgeDeviceSimulator(cfg, sleep_fn=lambda _: None)
-    result = sim.run(simulate_outage=False)
+    result = sim.run(simulate_outage=scenario == "network_outage")
     return jsonify({"scenario": scenario, "result": result}), 200

@@ -74,10 +74,16 @@ def test_dashboard_and_stats_endpoints(aws_env):
     client = app.test_client()
     assert client.get("/").status_code == 200
     assert client.get("/dashboard").status_code == 302
+    assert client.head("/api/v1/stats").status_code == 401
+    assert client.post("/api/v1/simulate", json={}).status_code == 401
     admin = new_user("Test Admin", "test-admin@example.test", "StrongPassword123", role="admin")
     app.extensions["apex"]["repo"].create_user(admin)
     assert client.post("/login", data={"email": admin["email"], "password": "StrongPassword123"}).status_code == 302
-    assert client.get("/dashboard").status_code == 200
+    dashboard = client.get("/dashboard")
+    assert dashboard.status_code == 200
+    assert b"Event activity" in dashboard.data
+    assert b"Users" in dashboard.data
+    assert b"Run simulation" not in dashboard.data
     assert client.get("/api/v1/stats").status_code == 200
     assert client.get("/api/v1/devices").status_code == 200
     assert client.get("/api/v1/queues").status_code == 200

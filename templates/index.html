@@ -1,217 +1,48 @@
-<!DOCTYPE html>
-<html lang="en" class="dark">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>APEX EventHub — Distributed Edge-to-Cloud Bus</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="/static/css/dashboard.css" />
-</head>
-<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
-  <!-- Top Navbar -->
-  <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow">A</div>
-        <div>
-          <h1 class="text-lg font-semibold tracking-tight text-white">APEX EventHub</h1>
-          <p class="text-xs text-slate-400">Device updates and results</p>
-        </div>
-      </div>
-      <div class="flex items-center gap-3">
-        <span id="health-badge" class="px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
-          Checking health...
-        </span>
-        <span class="px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-950 text-indigo-300 border border-indigo-800">
-          env: {{ app_env }}
-        </span>
-        <button id="refresh-btn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium border border-slate-700 transition">
-          Refresh Now
-        </button>
-      </div>
-    </div>
-  </header>
-
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-    <div class="dashboard-topbar">
-      <div class="welcome-copy"><span class="welcome-mark">✣</span><p>Welcome back, Operator!</p></div>
-      <div class="topbar-actions">
-        <label class="global-search"><span aria-hidden="true">⌕</span><input id="event-search" type="search" placeholder="Search event or device" aria-label="Search events or devices" /><kbd>⌘ F</kbd></label>
-        <button class="create-button" onclick="runSimulation('normal')"><span aria-hidden="true">＋</span> Run simulation</button>
-        <form class="logout-form" method="post" action="/logout"><button class="logout-button" type="submit">Sign out</button></form>
-      </div>
-    </div>
-
-    <!-- Error Banner -->
-    <div id="error-banner" class="hidden p-4 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-200 text-sm"></div>
-
-    <!-- Navigation Tabs -->
-    <nav class="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
-      <button data-tab="overview" aria-label="Overview" title="Overview" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white">Overview</button>
-      <button data-tab="events" aria-label="Events" title="Events" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Events</button>
-      <button data-tab="devices" aria-label="Devices" title="Devices" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Devices</button>
-      <button data-tab="performance" aria-label="Performance" title="Performance" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Performance</button>
-      <button data-tab="audit" aria-label="Activity and problems" title="Activity and problems" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Activity &amp; problems</button>
-      <button data-tab="users" aria-label="User Management" title="User Management" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 text-slate-300 hover:bg-slate-800">Users</button>
-    </nav>
-
-    <!-- TAB: OVERVIEW -->
-    <section id="tab-overview" class="tab-panel space-y-6">
-      <div class="page-heading"><div><h1>Service overview</h1><p>See incoming updates, device activity, and processing results.</p></div><div class="live-pill"><i></i> Live updates</div></div>
-      <!-- Local Simulation Controls -->
-      <div class="simulation-panel bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-sm font-semibold text-white">Try sample updates</h2>
-          <p class="text-xs text-slate-400">Send sample messages to see how the service handles common cases.</p>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button onclick="runSimulation('normal')" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-medium">Normal</button>
-          <button onclick="runSimulation('duplicates')" class="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-xs font-medium">Duplicates</button>
-          <button onclick="runSimulation('malformed')" class="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-medium">Malformed</button>
-          <button onclick="runSimulation('delayed')" class="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-xs font-medium">Delayed</button>
-          <button onclick="runSimulation('out_of_order')" class="px-3 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-600 text-xs font-medium">Wrong order</button>
-          <button onclick="runSimulation('mixed')" class="px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-xs font-medium">A mix</button>
-        </div>
-      </div>
-
-      <!-- KPI Grid -->
-      <div class="kpi-carousel">
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4" id="kpi-grid">
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Updates received</p><p id="kpi-total" class="text-2xl font-bold mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Updates completed</p><p id="kpi-processed" class="text-2xl font-bold text-emerald-400 mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Duplicates Blocked</p><p id="kpi-duplicates" class="text-2xl font-bold text-amber-400 mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Malformed Rejected</p><p id="kpi-malformed" class="text-2xl font-bold text-rose-400 mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Delayed Events</p><p id="kpi-delayed" class="text-2xl font-bold text-sky-400 mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Out-of-Order</p><p id="kpi-ooo" class="text-2xl font-bold text-purple-400 mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Queue Backlog</p><p id="kpi-backlog" class="text-2xl font-bold mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">DLQ Messages</p><p id="kpi-dlq" class="text-2xl font-bold text-rose-400 mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Active Devices</p><p id="kpi-devices" class="text-2xl font-bold text-indigo-400 mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Processing Failures</p><p id="kpi-failures" class="text-2xl font-bold text-rose-300 mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">Avg Latency (ms)</p><p id="kpi-avg-lat" class="text-2xl font-bold mt-1">—</p></div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><p class="text-xs text-slate-400">P95 Latency (ms)</p><p id="kpi-p95-lat" class="text-2xl font-bold mt-1">—</p></div>
-      </div>
-      </div>
-
-      <!-- Overview Charts -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h3 class="text-sm font-semibold mb-4">Ingested vs Processed Events (UTC Minute)</h3>
-          <canvas id="chart-timeseries" height="160"></canvas>
-        </div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h3 class="text-sm font-semibold mb-4">Event Outcome Distribution</h3>
-          <canvas id="chart-outcomes" height="160"></canvas>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB: EVENT EXPLORER -->
-    <section id="tab-events" class="tab-panel hidden space-y-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap gap-3 items-center justify-between">
-        <div class="flex flex-wrap gap-3">
-          <select id="event-outcome-filter" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-sm">
-            <option value="">All Outcomes</option>
-            <option value="PROCESSED">PROCESSED</option>
-            <option value="DELAYED">DELAYED</option>
-            <option value="OUT_OF_ORDER">OUT_OF_ORDER</option>
-            <option value="GAP_DETECTED">GAP_DETECTED</option>
-          </select>
-          <button onclick="loadEvents(1)" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium">Filter</button>
-        </div>
-        <div class="text-xs text-slate-400" id="events-total-label">0 events</div>
-      </div>
-
-      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
-        <table class="w-full text-left text-sm">
-          <thead class="bg-slate-950/60 text-slate-400 text-xs uppercase">
-            <tr>
-              <th class="px-4 py-3">Event ID</th>
-              <th class="px-4 py-3">Device</th>
-              <th class="px-4 py-3">Seq</th>
-              <th class="px-4 py-3">Generated (UTC)</th>
-              <th class="px-4 py-3">Processed (UTC)</th>
-              <th class="px-4 py-3">Outcome</th>
-              <th class="px-4 py-3">Latency</th>
-            </tr>
-          </thead>
-          <tbody id="events-tbody" class="divide-y divide-slate-800"></tbody>
-        </table>
-      </div>
-      <div class="flex justify-between items-center text-xs text-slate-400">
-        <button id="prev-page" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">Previous</button>
-        <span id="page-indicator">Page 1</span>
-        <button id="next-page" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">Next</button>
-      </div>
-    </section>
-
-    <!-- TAB: DEVICE MONITORING -->
-    <section id="tab-devices" class="tab-panel hidden space-y-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
-        <table class="w-full text-left text-sm">
-          <thead class="bg-slate-950/60 text-slate-400 text-xs uppercase">
-            <tr>
-              <th class="px-4 py-3">Device ID</th>
-              <th class="px-4 py-3">Last Seq</th>
-              <th class="px-4 py-3">Temp (°C)</th>
-              <th class="px-4 py-3">Humidity (%)</th>
-              <th class="px-4 py-3">Battery (%)</th>
-              <th class="px-4 py-3">Missing Sequences</th>
-              <th class="px-4 py-3">Last Activity (UTC)</th>
-            </tr>
-          </thead>
-          <tbody id="devices-tbody" class="divide-y divide-slate-800"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- TAB: PERFORMANCE -->
-    <section id="tab-performance" class="tab-panel hidden space-y-6">
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h3 class="text-sm font-semibold mb-4">Processing Latency Percentiles (ms)</h3>
-          <canvas id="chart-latency" height="160"></canvas>
-        </div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h3 class="text-sm font-semibold mb-4">SQS Queue &amp; DLQ Depth</h3>
-          <canvas id="chart-queues" height="160"></canvas>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB: AUDIT & FAILURES -->
-    <section id="tab-audit" class="tab-panel hidden space-y-6">
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h3 class="text-sm font-semibold mb-3">Recent SNS Alerts</h3>
-          <div id="sns-alerts-list" class="space-y-2 text-xs text-slate-300"></div>
-        </div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h3 class="text-sm font-semibold mb-3">Recent Audit &amp; Reconciliation Logs</h3>
-          <div id="audit-logs-list" class="space-y-2 text-xs text-slate-300 max-h-80 overflow-y-auto"></div>
-        </div>
-      </div>
-    </section>
-
-    <section id="tab-users" class="tab-panel hidden space-y-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-        <div class="flex items-center justify-between gap-3 mb-4"><div><h2 class="text-base font-semibold">User management</h2><p class="text-xs text-slate-400 mt-1">Review account status and disable or reactivate accounts. Administrator roles are provisioned through the controlled CLI process.</p></div><span id="users-total" class="text-xs text-slate-400">— users</span></div>
-        <div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-slate-950/60 text-slate-400 text-xs uppercase"><tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Email</th><th class="px-4 py-3">Role</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Created</th><th class="px-4 py-3">Action</th></tr></thead><tbody id="admin-users-body" class="divide-y divide-slate-800"></tbody></table></div>
-      </div>
-    </section>
-  </main>
-
-  <!-- Event Detail Modal -->
-  <div id="event-modal" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full p-6 space-y-4">
-      <div class="flex justify-between items-center">
-        <h3 class="text-base font-semibold text-white">Event Payload &amp; Attempts</h3>
-        <button onclick="closeModal()" class="text-slate-400 hover:text-white text-sm">Close</button>
-      </div>
-      <pre id="event-modal-body" class="bg-slate-950 p-4 rounded-lg text-xs text-emerald-300 overflow-x-auto max-h-96"></pre>
-    </div>
-  </div>
-
-  <script src="/static/js/dashboard.js"></script>
-</body>
-</html>
+{% extends "base.html" %}
+{% block assets %}<script defer src="/static/js/dashboard.js"></script>{% endblock %}
+{% block content %}
+<div class="row toolbar">
+  <h1>Overview</h1><span id="health" class="tag">Checking system</span>
+  <small class="end" id="updated"></small><button id="refresh">Refresh</button>
+</div>
+<div id="error" role="alert"></div>
+<div class="metrics">
+{% for key,label in [('total_received','Received'),('unique_events_stored','Unique events'),('active_devices','Devices'),('queue_backlog','Queued')] %}
+  <div class="card">{{ label }}<b data-stat="{{ key }}">&mdash;</b></div>
+{% endfor %}
+</div>
+<section class="card">
+  <div class="row"><h2>Event activity</h2><small>Last 15 active minutes &middot; UTC</small>
+  <small class="end legend">Ingested</small><small class="legend green">Processed</small></div>
+  <div id="activity">Loading activity&hellip;</div>
+  <details><summary>Delivery issues, outcomes and latency</summary><div id="details"></div></details>
+</section>
+{% if app_env == 'local' %}
+<form class="row card" id="simulation">
+  <label for="scenario">Local simulation</label>
+  <select id="scenario">{% for value in scenarios %}<option value="{{ value }}">{{ value|replace('_',' ')|capitalize }}</option>{% endfor %}</select>
+  <button class="primary">Run simulation</button>
+  <small role="status" id="result"></small>
+</form>
+{% endif %}
+<section class="card">
+<nav class="row" aria-label="Monitoring">
+{% for tab in ['Events','Devices','Alerts','Audit log','Users'] %}
+<button data-view="{{ loop.index0 }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ tab }}</button>
+{% endfor %}
+</nav>
+<div id="filters" class="row">
+  <input type="search" id="query" placeholder="Search event or device ID" aria-label="Search event or device ID">
+  <select id="outcome" aria-label="Filter by outcome or anomaly">
+    <option value="">All outcomes</option>
+    {% for value in ['PROCESSED','DELAYED','OUT_OF_ORDER','GAP_DETECTED'] %}
+    <option value="{{ value }}">{{ value|replace('_',' ')|capitalize }}</option>
+    {% endfor %}
+  </select>
+  <small>Latest 500 unique events</small>
+</div>
+<div class="scroll" tabindex="0"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div>
+<div id="pages" class="row"><small id="count"></small><button class="end" id="prev" disabled>Previous</button><button id="next" disabled>Next</button></div>
+</section>
+<dialog aria-labelledby="detail-title"><form method="dialog" class="row"><h2 id="detail-title">Event details</h2><button class="end">Close</button></form><pre></pre></dialog>
+{% endblock %}
