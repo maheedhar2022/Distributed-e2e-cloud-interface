@@ -35,7 +35,12 @@ class DemoTests(unittest.TestCase):
                                         CidrIp={"Ref": "ClientIPv4"})])
         pattern = self.stack["Parameters"]["ClientIPv4"]["AllowedPattern"]
         self.assertIsNone(re.fullmatch(pattern, "0.0.0.0/0"))
+        self.assertIsNone(re.fullmatch(pattern, "999.999.999.999/32"))
         self.assertTrue(re.fullmatch(pattern, "192.0.2.1/32"))
+        self.assertEqual(
+            self.resources["Server"]["Properties"]["MetadataOptions"],
+            {"HttpTokens": "required"},
+        )
         self.assertNotIn("AWS_SECRET_ACCESS_KEY", json.dumps(self.stack))
 
     def test_database_and_environment(self):

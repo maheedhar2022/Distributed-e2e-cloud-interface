@@ -40,7 +40,9 @@ def create_app(settings: Settings | None = None) -> Flask:
     app.config["MAX_CONTENT_LENGTH"] = settings.max_content_length
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-    app.config["SESSION_COOKIE_SECURE"] = not settings.is_local
+    app.config["SESSION_COOKIE_SECURE"] = (
+        (not settings.is_local) if settings.session_cookie_secure is None else settings.session_cookie_secure
+    )
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
 
     clients = AWSClientBundle(settings)

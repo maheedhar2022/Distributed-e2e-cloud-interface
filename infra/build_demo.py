@@ -105,23 +105,25 @@ def template():
 
     # Resolve generated names on the instance. Keep credentials out of the template.
     script = ["#!/bin/bash\nset -eu\numask 077\ncat > /etc/relaygrid.env <<'EOF'\n",
-              "APP_ENV=cloud\nAPI_HOST=127.0.0.1\nAPI_PORT=8000\n"]
+              "APP_ENV=cloud\nAPI_HOST=127.0.0.1\nAPI_PORT=8000\nSESSION_COOKIE_SECURE=false\n"]
     for key, value in env.items():
         script.extend([key + "=", value, "\n"])
     script.append("EOF\nfor k in SECRET_KEY ADMIN_API_KEY EDGE_API_KEYS; do\n"
                   "  echo \"$k=$(openssl rand -hex 32)\" >> /etc/relaygrid.env\ndone\n")
     resources["Server"] = resource("EC2::Instance", ImageId=ref("Image"), InstanceType="t3.micro",
         IamInstanceProfile=ref("Profile"), KeyName=ref("KeyPair"),
+        MetadataOptions={"HttpTokens": "required"},
         NetworkInterfaces=[dict(DeviceIndex="0", AssociatePublicIpAddress=True,
                                 GroupSet=[ref("Access")], SubnetId=ref("Subnet"))],
         UserData={"Fn::Base64": {"Fn::Join": ["", script]}},
         Tags=[dict(Key="Name", Value="RelayGrid-demo")])
+    octet = r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
     return {"AWSTemplateFormatVersion": "2010-09-09", "Parameters": {
         "Vpc": {"Type": "AWS::EC2::VPC::Id"},
         "Subnet": {"Type": "AWS::EC2::Subnet::Id", "Description": "Public subnet in the selected VPC"},
         "KeyPair": {"Type": "AWS::EC2::KeyPair::KeyName"},
         "ClientIPv4": {"Type": "String", "Description": "Your public IPv4 followed by /32",
-                       "AllowedPattern": r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}/32"},
+                       "AllowedPattern": rf"(?:{octet}\.){{3}}{octet}/32"},
         "Image": {"Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
                   "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"}},
         "Resources": resources, "Outputs": {"ServerIP": {"Value": attr("Server", "PublicIp")},

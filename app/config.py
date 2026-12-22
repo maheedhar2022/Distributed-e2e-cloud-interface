@@ -13,6 +13,11 @@ class Settings:
     app_env: str = os.getenv("APP_ENV", "local").lower()
     flask_env: str = os.getenv("FLASK_ENV", "development")
     secret_key: str = os.getenv("SECRET_KEY", "local-dev-secret-change-in-production")
+    session_cookie_secure: Optional[bool] = (
+        None
+        if os.getenv("SESSION_COOKIE_SECURE", "").strip() == ""
+        else os.getenv("SESSION_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes")
+    )
     log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()
     max_content_length: int = int(os.getenv("MAX_CONTENT_LENGTH", str(1024 * 1024)))
 
