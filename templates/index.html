@@ -30,7 +30,11 @@
 <form class="row card" id="simulation">
   <label for="scenario">Local simulation</label>
   <select id="scenario">{% for value in scenarios %}<option value="{{ value }}">{{ value|replace('_',' ')|capitalize }}</option>{% endfor %}</select>
-  <button class="primary">Run simulation</button>
+  <label>Devices <input type="number" id="sim-devices" min="1" max="10" value="3" required></label>
+  <label>Events per device <input type="number" id="sim-events" min="1" max="25" value="5" required></label>
+  <button class="primary" id="sim-run">Run simulation</button>
+  <button type="button" id="sim-flush" disabled>Retry buffered events</button>
+  <small id="buffer-size"></small>
   <small role="status" id="result"></small>
 </form>
 {% endif %}

@@ -192,3 +192,23 @@ def test_local_login_after_emulator_restart(aws_env, tmp_path):
     client = restarted.test_client()
     assert b"not accepted" in _login(client, email, "wrong").data
     assert _login(client, email.upper(), password).location.endswith("/portal")
+
+
+def test_custom_simulation_validation_and_delivery_ids(aws_env):
+    app = create_app(aws_env["settings"])
+    client = app.test_client()
+    password = "StrongPassword123"
+    assert client.post("/register", data={"name": "Demo User", "email": "demo@example.test",
+        "password": password, "confirm_password": password}).status_code == 302
+    device = client.post("/api/v1/portal/devices", json={"name": "Lab sensor"}).json["device"]
+    path = "/api/v1/portal/events/simulate"
+    body = {"device_id": device["device_id"], "scenario": "duplicates", "payload": {"temperature_c": 33}}
+    assert client.post(path, json=["bad"]).status_code == 400
+    assert client.post(path, json={**body, "scenario": []}).status_code == 400
+    assert client.post(path, json={**body, "payload": {"humidity_pct": 101}}).status_code == 422
+    assert client.post(path, json={**body, "scenario": "delayed", "delay_seconds": -1}).status_code == 400
+    response = client.post(path, json=body)
+    assert response.status_code == 202
+    first, second = response.json["deliveries"]
+    assert first == second
+    assert client.get("/api/v1/simulate/buffer").status_code == 403

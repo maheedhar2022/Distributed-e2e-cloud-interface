@@ -1,6 +1,8 @@
 import json
 import logging
 import math
+from pathlib import Path
+from threading import Lock
 import uuid
 import hmac
 from functools import wraps
@@ -451,37 +453,57 @@ def list_benchmarks():
     return jsonify({"items": reports})
 
 
-@api_bp.route("/simulate", methods=["POST"])
-@_admin_required
-def trigger_local_simulation():
-    """Local-only endpoint to trigger edge simulation safely without exposing API keys in UI."""
-    settings = _ctx()["settings"]
-    if not settings.is_local:
-        return jsonify({"error": "Forbidden", "message": "Simulation endpoint is local-only."}), 403
+_simulation_lock = Lock()
 
-    body = request.get_json() if request.get_data() else {}
-    if not isinstance(body, dict):
-        return jsonify({"error": "Bad Request", "message": "Request body must be a JSON object."}), 400
-    scenario = body.get("scenario", "mixed")
-    if scenario not in SCENARIOS:
-        return jsonify({"error": "Bad Request", "message": "Unsupported simulation scenario."}), 400
-    try:
-        devices = min(10, max(1, int(body.get("devices", 3))))
-        events_per_device = min(25, max(1, int(body.get("events_per_device", 5))))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Bad Request", "message": "devices and events_per_device must be integers."}), 400
 
+def _local_simulator(settings, **options):
     from simulators.edge_simulator import EdgeDeviceSimulator, SimulatorConfig
 
-    api_url = f"http://127.0.0.1:{settings.api_port}/api/v1/events"
     cfg = SimulatorConfig(
-        api_url=api_url,
+        api_url=f"http://127.0.0.1:{settings.api_port}/api/v1/events",
         api_key=settings.edge_api_keys[0],
-        devices=devices,
-        events_per_device=events_per_device,
-        rate_per_sec=0,
-        scenario="normal" if scenario == "network_outage" else scenario,
+        buffer_db_path=str(Path(current_app.root_path).parent / ".local" / "admin-simulator.db"),
+        rate_per_sec=0, max_retries=1, **options,
     )
-    sim = EdgeDeviceSimulator(cfg, sleep_fn=lambda _: None)
-    result = sim.run(simulate_outage=scenario == "network_outage")
-    return jsonify({"scenario": scenario, "result": result}), 200
+    return EdgeDeviceSimulator(cfg, sleep_fn=lambda _: None)
+
+
+@api_bp.route("/simulate", methods=["POST"])
+@api_bp.route("/simulate/buffer", methods=["GET", "POST"])
+@_admin_required
+def trigger_local_simulation():
+    """Admin-only, local simulation and retry. Never accept client URLs or keys."""
+    settings = _ctx()["settings"]
+    if not settings.is_local:
+        return jsonify(message="Simulation endpoint is local-only.", error="Forbidden"), 403
+    if not settings.edge_api_keys:
+        return jsonify(message="Configure a local edge key first."), 503
+    buffer_action = request.path.endswith("/buffer")
+    if request.method in ("GET", "HEAD"):
+        return jsonify(remaining=_local_simulator(settings).buffer.count())
+    body = request.get_json(silent=True) if request.get_data() else {}
+    if not isinstance(body, dict):
+        return jsonify(error="Bad Request", message="Request body must be a JSON object."), 400
+    if buffer_action and body != {"action": "flush"}:
+        return jsonify(message="Specify the flush action."), 400
+    scenario = body.get("scenario", "mixed")
+    if scenario not in SCENARIOS:
+        return jsonify(error="Bad Request", message="Unsupported simulation scenario."), 400
+    devices = body.get("devices", 3)
+    events = body.get("events_per_device", 5)
+    if type(devices) is not int or not 1 <= devices <= 10 or type(events) is not int or not 1 <= events <= 25:
+        return jsonify(message="Choose 1-10 devices and 1-25 events per device."), 400
+    if not _simulation_lock.acquire(blocking=False):
+        return jsonify(message="A simulation is already running."), 409
+    try:
+        sim = _local_simulator(settings, devices=devices, events_per_device=events,
+                               scenario="normal" if scenario == "network_outage" else scenario)
+        if buffer_action:
+            return jsonify(sim.flush_buffer())
+        for device_id in sim.device_ids():
+            device = _ctx()["repo"].get_device(device_id) or {}
+            sim.sequences[device_id] = int(device.get("last_sequence", 0))
+        result = sim.run(simulate_outage=scenario == "network_outage")
+        return jsonify(scenario=scenario, result=result)
+    finally:
+        _simulation_lock.release()

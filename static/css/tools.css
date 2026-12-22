@@ -48,3 +48,14 @@ button.event-code{background:transparent;border:none;text-align:left;padding:5px
  .flowbox{padding:14px}
  .tools{gap:6px}
 }
+
+.sensor-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:14px}
+.sensor-fields label{display:grid;gap:7px;min-width:0}
+.sensor-fields [hidden]{display:none}
+.sensor-fields input,#simulation input{padding:10px;background:transparent;color:inherit;border:1px solid #bbb8ce;border-radius:9px;min-width:0;width:100%}
+#simulation input{width:76px}
+.request-box{margin:16px 0;text-align:left;overflow-wrap:anywhere}
+.request-box summary{cursor:pointer;font-size:14px;font-weight:600;margin-bottom:10px}
+.request-box pre{font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;background:#1c2031;color:#dff5f5;padding:14px;border-radius:10px}
+.simulator-explainer,.simulator-form{min-width:0}
+#delivery{font-weight:600}

@@ -1,7 +1,7 @@
 const state = { devices: [], events: [], notifications: [] };
 const safe = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const notice = (message, error = false) => { const el = document.getElementById("portal-notice"); el.textContent = message; el.classList.remove("hidden", "error"); if (error) el.classList.add("error"); setTimeout(() => el.classList.add("hidden"), 5000); };
-async function api(path, options = {}) { const r = await fetch(path, { credentials: "same-origin", ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } }); const d = await r.json().catch(() => ({})); if (r.status === 401 && !path.endsWith("/password")) location.replace("/login"); if (!r.ok) throw new Error(d.message || d.error || `Request failed (${r.status})`); return d; }
+async function api(path, options = {}) { const r = await fetch(path, { credentials: "same-origin", ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } }); const d = await r.json().catch(() => ({})); if (r.status === 401 && !path.endsWith("/password")) location.replace("/login"); if (!r.ok) throw Object.assign(new Error(d.message || d.error || `Request failed (${r.status})`), {response:d, status:r.status}); return d; }
 function openPanel(name) { document.querySelectorAll(".portal-panel").forEach((e) => e.classList.toggle("active", e.id === `portal-${name}`)); document.querySelectorAll(".portal-tab").forEach((e) => e.classList.toggle("active", e.dataset.panel === name)); if (name === "events") renderEvents(); }
 function badge(value) { const s = value || "PENDING", c = s === "PROCESSED" ? "ok" : ["DELAYED", "OUT_OF_ORDER", "GAP_DETECTED"].includes(s) ? "warn" : s === "FAILED" ? "fail" : ""; return `<span class="status-chip ${c}">${safe(s)}</span>`; }
 function renderEvents() {
@@ -17,6 +17,8 @@ function renderDevices() {
   const selected = document.getElementById("sim-device").value;
   document.getElementById("sim-device").innerHTML = '<option value="">Select one of your active devices</option>' + active.map((d) => `<option value="${safe(d.device_id)}">${safe(d.device_name)} · ${safe(d.device_id)}</option>`).join("");
   if (active.some(d => d.device_id === selected)) document.getElementById("sim-device").value = selected;
+  else if (active.length === 1) document.getElementById("sim-device").value = active[0].device_id;
+  document.getElementById("sim-device").dispatchEvent(new Event("change"));
   const filter = document.getElementById("event-device-filter"), previous = filter.value;
   filter.innerHTML = '<option value="">All my devices</option>' + state.devices.map((d) => `<option value="${safe(d.device_id)}">${safe(d.device_name)}</option>`).join(""); filter.value = previous;
   const list = document.getElementById("device-list");
