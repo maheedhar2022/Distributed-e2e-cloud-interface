@@ -134,6 +134,7 @@ Thanks to everyone who has contributed to **APEX EventHub**:
 |---|---|
 | **Maheedhar Panguluri** | [@maheedhar2022](https://github.com/maheedhar2022) |
 | **Purajit Mahapatra** | [@purajitmahapatra92](https://github.com/purajitmahapatra92) |
+| **Dushyanth** | [@GitbyDushyanth](https://github.com/GitbyDushyanth) |
 
 <a href="https://github.com/maheedhar2022/Distributed-e2e-cloud-interface/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=maheedhar2022/Distributed-e2e-cloud-interface" alt="Contributors" />
