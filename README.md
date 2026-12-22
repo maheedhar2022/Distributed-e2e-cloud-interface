@@ -187,3 +187,25 @@ Thanks to everyone who has contributed to **APEX EventHub**:
     <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=maheedhar2022/Distributed-e2e-cloud-interface&type=Date" />
   </picture>
 </a>
+
+## Live weather API
+
+1. Obtain a Current Weather Data key from https://home.openweathermap.org/api_keys.
+2. From the project root with the Python environment activated, run `python configure_weather.py`.
+   Paste the provider key into the hidden prompt on your own computer. This updates
+   OPENWEATHER_API_KEY in the ignored .env file. For hosted deployments inject that
+   variable into Flask instead. A device key cannot substitute for this key.
+3. Restart the API. Sign in as a portal user, register a dedicated active device,
+   then open Weather and fetch a city such as Hyderabad,IN. Select the device and
+   click Send to EventHub to queue the observation.
+4. Check Events for the OpenWeather source. The observed time comes from the
+   provider and can trigger delayed-event classification.
+
+POST /api/v1/portal/weather/preview accepts a city. POST /api/v1/portal/weather/import
+takes the same city, the preview observation_id and an owned device_id. Both require
+a signed-in session. The server sends the city to OpenWeather and validates the
+temperature, pressure and humidity before enqueueing. No background API polling is
+enabled. The provider key is shared by portal users. Each API process caches results
+for ten minutes per city and permits one new provider call per five seconds. Check
+your provider quota before enabling this for public users. Use a dedicated device
+per location and let its previous update process before importing another.

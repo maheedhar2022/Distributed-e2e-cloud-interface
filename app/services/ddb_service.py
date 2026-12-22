@@ -59,7 +59,7 @@ class DynamoDBRepository:
         return from_ddb(item) if item else None
 
     def get_user_by_id(self, user_id: str) -> Optional[Dict[str, Any]]:
-        scan_kwargs: Dict[str, Any] = {"FilterExpression": Attr("user_id").eq(user_id)}
+        scan_kwargs: Dict[str, Any] = {"FilterExpression": Attr("user_id").eq(user_id), "ConsistentRead": True}
         while True:
             resp = self.users_table.scan(**scan_kwargs)
             items = resp.get("Items", [])
@@ -299,7 +299,7 @@ class DynamoDBRepository:
         return result
 
     def get_device_for_edge_auth(self, device_id: str) -> Optional[Dict[str, Any]]:
-        resp = self.device_table.get_item(Key={"device_id": device_id})
+        resp = self.device_table.get_item(Key={"device_id": device_id}, ConsistentRead=True)
         item = resp.get("Item")
         return from_ddb(item) if item else None
 

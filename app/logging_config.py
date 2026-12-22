@@ -30,6 +30,8 @@ class JsonFormatter(logging.Formatter):
 
 
 def configure_logging(level: str = "INFO") -> None:
+    # OpenWeather uses a query-string credential. Do not log HTTP request URLs.
+    logging.getLogger("urllib3.connectionpool").setLevel(logging.WARNING)
     root = logging.getLogger()
     root.setLevel(getattr(logging, level.upper(), logging.INFO))
     handler = logging.StreamHandler(sys.stdout)

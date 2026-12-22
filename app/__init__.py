@@ -9,6 +9,8 @@ from app.config import Settings, get_settings
 from app.logging_config import configure_logging
 from app.routes.api import SCENARIOS, api_bp
 from app.routes.accounts import account_bp
+from app.routes.weather import weather_bp
+from app.services.weather import WeatherClient
 from app.routes.operations import operations_bp
 from app.services.aws_clients import AWSClientBundle
 from app.services.ddb_service import DynamoDBRepository
@@ -44,6 +46,7 @@ def create_app(settings: Settings | None = None) -> Flask:
     clients = AWSClientBundle(settings)
     app.extensions["apex"] = {
         "settings": settings,
+        "weather": WeatherClient(settings.openweather_api_key),
         "clients": clients,
         "repo": DynamoDBRepository(clients, settings),
         "s3": S3ArchiveService(clients, settings),
@@ -87,6 +90,10 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     @app.after_request
     def _after_request(response):
+        if request.method == "POST" and request.endpoint in {
+            "accounts.portal_devices_api", "accounts.rotate_device_key_api"
+        }:
+            response.headers["Cache-Control"] = "no-store"
         response.headers["X-Request-ID"] = getattr(g, "request_id", "")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -170,6 +177,7 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     app.register_blueprint(api_bp)
     app.register_blueprint(account_bp)
+    app.register_blueprint(weather_bp)
     app.register_blueprint(operations_bp)
 
     @app.route("/", methods=["GET"])
