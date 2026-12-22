@@ -142,6 +142,10 @@ The signed-in portal uses GET /api/v1/portal/ping. Click the status button to
 remeasure round-trip time. This checks access to the API, not processing latency
 or the state of every AWS service. No inbound network ports are opened by this change.
 
+## Improvement Roadmap
+
+See [PROJECT_IMPROVEMENT_ROADMAP.md](PROJECT_IMPROVEMENT_ROADMAP.md) for prioritized recommendations covering authentication, device credentials, AWS architecture, failure recovery, benchmarking, and user experience.
+
 ## Testing & Benchmarks
 
 ```powershell
