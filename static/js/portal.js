@@ -198,6 +198,79 @@ document.getElementById("test-alert-btn")?.addEventListener("click", async () =>
   }
 });
 loadAlertSettings();
+const OP_SYM = { gt: ">", gte: ">=", lt: "<", lte: "<=", eq: "==" };
+async function loadAlertRules() {
+  try {
+    const devSel = document.getElementById("rule-device");
+    if (devSel) {
+      const prev = devSel.value;
+      devSel.innerHTML = '<option value="*">All my devices</option>' + state.devices.map((d) => `<option value="${safe(d.device_id)}">${safe(d.device_name || d.device_id)}</option>`).join("");
+      if ([...devSel.options].some((o) => o.value === prev)) devSel.value = prev;
+    }
+    const data = await api("/api/v1/portal/alerts/rules");
+    const items = data.items || [];
+    const el = document.getElementById("alert-rules-list");
+    if (!items.length) {
+      el.innerHTML = '<p class="empty-state">No custom alert rules yet. Create one above to monitor thresholds automatically.</p>';
+      return;
+    }
+    el.innerHTML = `<table><thead><tr><th>Rule</th><th>Condition</th><th>Scope</th><th>Severity</th><th>Cooldown</th><th>Triggers</th><th>Status</th><th>Actions</th></tr></thead><tbody>` +
+      items.map((r) => {
+        const sevClass = r.severity === "CRITICAL" ? "fail" : r.severity === "WARNING" ? "warn" : "ok";
+        return `<tr>
+          <td><b>${safe(r.name)}</b></td>
+          <td><code>${safe(r.metric)} ${safe(OP_SYM[r.operator] || r.operator)} ${safe(r.threshold)}</code></td>
+          <td>${r.device_id === "*" ? "All devices" : safe(r.device_id)}</td>
+          <td><span class="status-chip ${sevClass}">${safe(r.severity)}</span></td>
+          <td>${safe(r.cooldown_seconds)}s</td>
+          <td>${safe(r.trigger_count || 0)}</td>
+          <td><span class="status-chip ${r.enabled ? "ok" : ""}">${r.enabled ? "Active" : "Paused"}</span></td>
+          <td><button type="button" class="text-action" data-rule-toggle="${safe(r.rule_id)}" data-enabled="${r.enabled ? "false" : "true"}">${r.enabled ? "Pause" : "Resume"}</button> · <button type="button" class="text-action" data-rule-del="${safe(r.rule_id)}">Delete</button></td>
+        </tr>`;
+      }).join("") + `</tbody></table>`;
+    el.querySelectorAll("[data-rule-toggle]").forEach((b) => b.addEventListener("click", async () => {
+      try {
+        await api(`/api/v1/portal/alerts/rules/${encodeURIComponent(b.dataset.ruleToggle)}`, { method: "PATCH", body: JSON.stringify({ enabled: b.dataset.enabled === "true" }) });
+        await loadAlertRules();
+        notice("Alert rule updated.");
+      } catch (e) { notice(e.message, true); }
+    }));
+    el.querySelectorAll("[data-rule-del]").forEach((b) => b.addEventListener("click", async () => {
+      try {
+        await api(`/api/v1/portal/alerts/rules/${encodeURIComponent(b.dataset.ruleDel)}`, { method: "DELETE" });
+        await loadAlertRules();
+        notice("Alert rule deleted.");
+      } catch (e) { notice(e.message, true); }
+    }));
+  } catch (err) {
+    console.warn("Could not load alert rules", err);
+  }
+}
+document.getElementById("alert-rule-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/v1/portal/alerts/rules", {
+      method: "POST",
+      body: JSON.stringify({
+        name: document.getElementById("rule-name").value.trim(),
+        device_id: document.getElementById("rule-device").value,
+        metric: document.getElementById("rule-metric").value,
+        operator: document.getElementById("rule-operator").value,
+        threshold: parseFloat(document.getElementById("rule-threshold").value),
+        severity: document.getElementById("rule-severity").value,
+        cooldown_seconds: parseInt(document.getElementById("rule-cooldown").value, 10),
+      }),
+    });
+    document.getElementById("alert-rule-form").reset();
+    document.getElementById("rule-cooldown").value = "300";
+    document.getElementById("rule-threshold").value = "35";
+    await loadAlertRules();
+    notice("Custom alert rule created.");
+  } catch (err) {
+    notice(err.message, true);
+  }
+});
+loadAlertRules();
 document.getElementById("event-filter-btn").addEventListener("click", renderEvents); document.getElementById("portal-event-search").addEventListener("input", renderEvents);
 document.getElementById("profile-form").addEventListener("submit", async (e) => { e.preventDefault(); try { await api("/api/v1/portal/profile", { method: "PATCH", body: JSON.stringify({ name: document.getElementById("profile-name").value }) }); notice("Profile updated."); } catch (err) { notice(err.message, true); } });
 document.getElementById("password-form").addEventListener("submit", async (e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { await api("/api/v1/portal/password", { method: "POST", body: JSON.stringify({ current_password: f.get("current_password"), new_password: f.get("new_password") }) }); document.getElementById("password-form").reset(); notice("Password updated."); } catch (err) { notice(err.message, true); } });

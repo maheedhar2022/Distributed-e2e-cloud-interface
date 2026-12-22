@@ -31,6 +31,13 @@ from app.services.alert_delivery import (
     send_email_alert,
     send_webhook_alert,
 )
+from app.services.alert_rules import (
+    MAX_RULES_PER_USER,
+    SUPPORTED_METRICS,
+    SUPPORTED_OPERATORS,
+    SUPPORTED_SEVERITIES,
+    validate_rule_input,
+)
 
 logger = logging.getLogger(__name__)
 account_bp = Blueprint("accounts", __name__)
@@ -638,6 +645,62 @@ def test_alert_api():
 
     repo.record_audit_log("ALERTS", "TEST_SENT", "Test alert dispatched", details={"user_id": user["user_id"], "results": results})
     return jsonify({"results": results}), 200
+
+
+@account_bp.route("/api/v1/portal/alerts/rules", methods=["GET", "POST"])
+def alert_rules_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    repo = _repo()
+    rules = list(user.get("alert_rules") or [])
+
+    if request.method == "GET":
+        return jsonify({
+            "items": rules,
+            "meta": {
+                "metrics": SUPPORTED_METRICS,
+                "operators": SUPPORTED_OPERATORS,
+                "severities": list(SUPPORTED_SEVERITIES),
+                "max_rules": MAX_RULES_PER_USER,
+            },
+        })
+
+    if len(rules) >= MAX_RULES_PER_USER:
+        return _error(f"You can create up to {MAX_RULES_PER_USER} alert rules.", 400)
+    rule, err = validate_rule_input(_json_dict())
+    if err or rule is None:
+        return _error(err or "Invalid alert rule.")
+    rules.append(rule)
+    repo.update_user(user["email"], alert_rules=rules)
+    repo.record_audit_log("ALERT_RULE", "CREATED", f"Alert rule '{rule['name']}' created", details={"user_id": user["user_id"], "rule_id": rule["rule_id"]})
+    return jsonify({"rule": rule}), 201
+
+
+@account_bp.route("/api/v1/portal/alerts/rules/<rule_id>", methods=["PATCH", "DELETE"])
+def alert_rule_detail_api(rule_id: str):
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    repo = _repo()
+    rules = list(user.get("alert_rules") or [])
+    idx = next((i for i, r in enumerate(rules) if r.get("rule_id") == rule_id), None)
+    if idx is None:
+        return jsonify({"error": "Not Found"}), 404
+
+    if request.method == "DELETE":
+        removed = rules.pop(idx)
+        repo.update_user(user["email"], alert_rules=rules)
+        repo.record_audit_log("ALERT_RULE", "DELETED", f"Alert rule '{removed.get('name', rule_id)}' deleted", details={"user_id": user["user_id"], "rule_id": rule_id})
+        return jsonify({"deleted": rule_id})
+
+    merged = {**rules[idx], **_json_dict()}
+    updated, err = validate_rule_input(merged, existing_rule_id=rule_id)
+    if err or updated is None:
+        return _error(err or "Invalid alert rule.")
+    rules[idx] = updated
+    repo.update_user(user["email"], alert_rules=rules)
+    return jsonify({"rule": updated})
 
 
 @account_bp.route("/api/v1/admin/users", methods=["GET"])

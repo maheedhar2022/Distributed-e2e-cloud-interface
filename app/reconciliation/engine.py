@@ -8,6 +8,7 @@ from app.config import Settings
 from app.schemas.events import EventEnvelope
 from app.schemas.json_schema import validate_event_payload
 from app.services.alert_delivery import dispatch_user_alert
+from app.services.alert_rules import evaluate_rules
 from app.services.ddb_service import DynamoDBRepository, to_ddb
 from app.services.s3_service import S3ArchiveService
 from app.services.sns_service import SNSAlertService
@@ -293,6 +294,7 @@ class ReconciliationEngine:
                 f"Event {event.event_id} completed with outcome {primary_outcome}.",
                 event_id=event.event_id,
             )
+            self._evaluate_user_alert_rules(owner_user_id, event, delay_seconds)
 
         return {
             "event_id": event.event_id,
@@ -307,6 +309,52 @@ class ReconciliationEngine:
             "delay_seconds": round(delay_seconds, 2),
             "latency_ms": round(latency_ms, 2),
         }
+
+    def _evaluate_user_alert_rules(
+        self, owner_user_id: str, event: EventEnvelope, delay_seconds: float
+    ) -> None:
+        user = self.repo.get_user_by_id(owner_user_id)
+        if not user:
+            return
+        rules = list(user.get("alert_rules") or [])
+        if not rules:
+            return
+        hits = evaluate_rules(
+            rules,
+            event.payload.model_dump(),
+            event.device_id,
+            delay_seconds,
+        )
+        if not hits:
+            return
+        self.repo.update_user(user["email"], alert_rules=rules)
+        for hit in hits:
+            self.repo.record_audit_log(
+                category="ALERT_RULE",
+                action="ALERT_RULE_TRIGGERED",
+                message=hit["message"],
+                event_id=event.event_id,
+                device_id=event.device_id,
+                details={**hit, "user_id": owner_user_id},
+            )
+            dispatch_user_alert(
+                self.repo,
+                self.settings,
+                owner_user_id,
+                "reconciliation_warning",
+                hit["subject"],
+                hit["message"],
+                event_id=event.event_id,
+            )
+            if hit["severity"] in ("WARNING", "CRITICAL"):
+                self.sns.publish_alert(
+                    alert_type=f"RULE_{hit['severity']}",
+                    subject=hit["subject"],
+                    message=hit["message"],
+                    details=hit,
+                    dedupe_key=f"rule:{hit['rule_id']}:{event.device_id}",
+                    owner_user_id=owner_user_id,
+                )
 
     def _handle_duplicate(
         self,
