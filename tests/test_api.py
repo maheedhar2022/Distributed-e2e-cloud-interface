@@ -89,3 +89,27 @@ def test_dashboard_and_stats_endpoints(aws_env):
     assert client.get("/api/v1/queues").status_code == 200
     assert client.get("/api/v1/audit-logs").status_code == 200
     assert client.get("/api/v1/reconciliations").status_code == 200
+
+
+def test_registered_device_probe_does_not_enqueue(aws_env):
+    app = create_app(aws_env["settings"])
+    client = app.test_client()
+    assert client.get("/api/v1/portal/ping").status_code == 401
+    user = new_user("Producer", "producer@example.test", "StrongPassword123")
+    app.extensions["apex"]["repo"].create_user(user)
+    client.post("/login", data={"email": user["email"], "password": "StrongPassword123"})
+    assert client.get("/api/v1/portal/ping").json["status"] == "online"
+    registration = client.post("/api/v1/portal/devices", json={"name": "Test sensor"}).json
+    device_id = registration["device"]["device_id"]
+    producer = app.test_client()
+    path = "/api/v1/edge/check"
+    body = {"device_id": device_id}
+    headers = {"X-API-Key": registration["device_api_key"]}
+    assert producer.post(path, json=body).status_code == 401
+    check = producer.post(path, json=body, headers=headers)
+    assert check.status_code == 200
+    assert check.json["last_sequence"] == 0
+    assert registration["device_api_key"] not in check.get_data(as_text=True)
+    assert not aws_env["clients"].sqs.receive_message(QueueUrl=aws_env["queues"]["main_queue_url"]).get("Messages")
+    client.patch("/api/v1/portal/devices/" + device_id, json={"status": "inactive"})
+    assert producer.post(path, json=body, headers=headers).status_code == 401

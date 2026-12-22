@@ -80,3 +80,36 @@ Example portal request using your own registered device ID and session cookie
 The delayed scenario accepts 1-86400 seconds. A delay must exceed DELAY_THRESHOLD_SECONDS to receive the delayed flag. Invalid test data deliberately returns 422.
 
 Browser, admin and CLI buffers are separate. The admin outage demo buffers alternating messages in .local/admin-simulator.db. The CLI uses simulators/buffers/edge_buffer.db by default. Use `python simulators/edge_simulator.py --flush-only` to retry that buffer without generating additional traffic. A connection or authorization failure pauses replay and retains pending IDs. Schema rejections are counted and removed.
+
+## Connecting a registered device over the internet
+
+In the portal open Devices, register one device and keep its one-time key private.
+On the producer computer set APEX_API_URL to the HTTPS ingestion address displayed
+by the deployed portal, APEX_DEVICE_ID to the registered ID, and APEX_EDGE_API_KEY
+to its private key. Use environment variables in the producer process. Do not
+commit the key. A local server address only works on the same computer.
+
+Run these commands from the project directory with the virtual environment active.
+
+```bash
+python simulators/edge_simulator.py --check
+python simulators/edge_simulator.py --scenario normal --events-per-device 5 --rate 1
+python simulators/edge_simulator.py --flush-only
+```
+
+The client sends POST /api/v1/edge/check with X-API-Key and a JSON device_id.
+This verifies active registration and reports the last processed sequence without
+sending telemetry. Start one producer per device. The starting sequence reflects
+processed events only. Flush any pending events and allow the queue to drain
+before starting another run for that device. The check requires connectivity.
+
+The client reuses HTTP connections, does not follow redirects and requires HTTPS
+outside loopback. It retries transient failures with the same event ID, using a
+3-second connection timeout and 5-second read timeout. Long Retry-After hints
+defer delivery to SQLite for later manual replay. Registered and remote clients
+use separate default buffer files per URL and device. When upgrading an older CLI
+use --buffer-db to explicitly select an existing buffer for its original destination.
+
+The signed-in portal uses GET /api/v1/portal/ping. Click the status button to
+remeasure round-trip time. This checks access to the API, not processing latency
+or the state of every AWS service. No inbound network ports are opened by this change.

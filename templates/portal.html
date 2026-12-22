@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>My workspace — APEX EventHub</title><link rel="stylesheet" href="/static/css/portal.css" /><link rel="stylesheet" href="/static/css/tools.css"></head>
 <body class="portal-page" data-owner="{{ user.user_id }}">
   <aside class="portal-sidebar"><a class="portal-brand" href="/"><span>A</span><b>EventHub</b></a><div class="portal-side-label">YOUR ACCOUNT</div><nav class="portal-nav"><button class="portal-tab active" data-panel="overview"><span>⌂</span>Home</button><button class="portal-tab" data-panel="devices"><span>▣</span>Devices</button><button class="portal-tab" data-panel="events"><span>≋</span>Events</button><button class="portal-tab" data-panel="simulate"><span>&#9655;</span>Simulator</button><button class="portal-tab" data-panel="notifications"><span>♧</span>Alerts</button><button class="portal-tab" data-panel="account"><span>♙</span>Account</button></nav><div class="portal-sidebar-foot"><i></i> Your private account</div></aside>
-  <div class="portal-shell"><header class="portal-topbar"><div><span class="eyebrow">YOUR EVENTHUB</span><h1>Hi {{ user.name }} <span>✦</span></h1></div><button class="tool theme" type="button">Dark mode</button><form method="post" action="/logout"><button class="portal-signout" type="submit">Sign out ↗</button></form></header>
+  <div class="portal-shell"><header class="portal-topbar"><div><span class="eyebrow">YOUR EVENTHUB</span><h1>Hi {{ user.name }} <span>✦</span></h1></div><button type="button" class="tool" id="connection" title="Test connection to EventHub">Checking API...</button><button class="tool theme" type="button">Dark mode</button><form method="post" action="/logout"><button class="portal-signout" type="submit">Sign out ↗</button></form></header>
     <main class="portal-content"><div id="portal-notice" class="portal-notice hidden" role="status"></div>
       <section class="portal-panel active" id="portal-overview"><div class="portal-section-heading"><div><h2>At a glance</h2><p>Your devices and the latest 100 stored updates.</p></div><button class="portal-primary" data-open="devices">Add or manage devices <span>→</span></button></div>
         <div class="user-stats"><article><span class="stat-icon violet">▣</span><p>Devices</p><b id="user-device-count">—</b></article><article><span class="stat-icon mint">≋</span><p>Stored updates</p><b id="user-event-count">—</b></article><article><span class="stat-icon blue">✓</span><p>Updates completed</p><b id="user-completed-count">—</b></article><article><span class="stat-icon amber">♧</span><p>Unread alerts</p><b id="user-notification-count">—</b></article></div>
@@ -12,6 +12,13 @@
       <section class="portal-panel" id="portal-devices"><div class="portal-section-heading"><div><h2>Your devices</h2><p>Add a device here, then use its private key to send updates.</p></div></div>
         <form id="device-form" class="inline-form"><label for="device-name">Name your device</label><input id="device-name" name="name" placeholder="e.g. Warehouse sensor 01" minlength="2" maxlength="80" required /><button class="portal-primary" type="submit">＋ Add device</button></form>
         <div id="new-device-key" class="device-key-box hidden" role="alert"></div>
+        <details class="portal-card connection-guide"><summary>Connect an external device</summary>
+          <p>Set APEX_API_URL to the ingestion address below, APEX_DEVICE_ID to your device ID, and APEX_EDGE_API_KEY to the private key shown at registration.</p>
+          <code id="ingest-address"></code>
+          <p>Run this command from the project folder to check the key and connection without creating an event.</p>
+          <code>python simulators/edge_simulator.py --check</code>
+          <p>Use HTTPS on a remote server. A localhost address only works on the same computer.</p>
+        </details>
         <div id="device-list" class="device-grid"><p class="empty-state">Loading your devices…</p></div>
       </section>
       <section class="portal-panel" id="portal-events"><div class="portal-section-heading"><div><h2>Your updates</h2><p>Search the updates sent by your devices.</p></div><button class="portal-primary" data-open="simulate">＋ Send a test update</button></div>

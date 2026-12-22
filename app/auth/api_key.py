@@ -45,6 +45,7 @@ def require_edge_api_key(fn):
             )
         from flask import g
         g.edge_owner_user_id = owner_id
+        g.edge_device = device
         return fn(*args, **kwargs)
 
     return wrapper

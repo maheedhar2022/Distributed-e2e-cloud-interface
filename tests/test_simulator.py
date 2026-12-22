@@ -65,3 +65,34 @@ def test_failed_flush_does_not_duplicate_or_skip_pending_events(tmp_path):
     post.return_value.status_code = 202
     assert sim.flush_buffer()["flushed"] == 2
     assert sim.buffer.count() == 0
+
+
+def test_registered_device_check_and_rate_limit(tmp_path):
+    cfg = SimulatorConfig(device_id="dev-01", api_url="https://example.test/api/v1/events",
+                          buffer_db_path=str(tmp_path / "network.db"))
+    check = MagicMock(status_code=200)
+    check.json.return_value = dict(status="connected", device_id="dev-01", last_sequence=7)
+    post = MagicMock(side_effect=[check, MagicMock(status_code=429, headers={"Retry-After": "2"}),
+                                 requests.Timeout(), MagicMock(status_code=202)])
+    sleep = MagicMock()
+    sim = EdgeDeviceSimulator(cfg, post_fn=post, sleep_fn=sleep)
+    assert sim.check_connection()["last_sequence"] == 7
+    assert post.call_args.args[0].endswith("/edge/check")
+    assert sim.device_ids() == ["dev-01"]
+    event = sim.build_valid_event("dev-01")
+    assert event["sequence_number"] == 8
+    assert sim.send_with_retry(event)["status"] == "accepted"
+    assert sleep.call_args_list[0].args[0] == 2
+    assert all(call.kwargs["json"] == event for call in post.call_args_list[1:])
+    assert post.call_args.kwargs["allow_redirects"] is False
+    assert post.call_args.kwargs["timeout"] == (3.0, 5.0)
+
+
+def test_long_retry_after_buffers_subsequent_events(tmp_path):
+    cfg = SimulatorConfig(buffer_db_path=str(tmp_path / "busy.db"))
+    post = MagicMock(return_value=MagicMock(status_code=503, headers={"Retry-After": "60"}))
+    sim = EdgeDeviceSimulator(cfg, post_fn=post)
+    for _ in range(2):
+        assert sim.send_with_retry(sim.build_valid_event("dev-01"))["status"] == "buffered"
+    assert post.call_count == 1
+    assert sim.buffer.count() == 2
