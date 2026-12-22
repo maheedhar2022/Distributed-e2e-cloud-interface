@@ -30,7 +30,10 @@ def _admin_required(fn):
     def wrapper(*args, **kwargs):
         settings = _ctx()["settings"]
         supplied_key = request.headers.get("X-Admin-API-Key", "")
-        if session.get("user_role") != "admin" and not (supplied_key and hmac.compare_digest(supplied_key, settings.admin_api_key)):
+        key_ok = bool(supplied_key) and hmac.compare_digest(
+            supplied_key.encode("utf-8"), settings.admin_api_key.encode("utf-8")
+        )
+        if session.get("user_role") != "admin" and not key_ok:
             return jsonify({"error": "Forbidden", "message": "Administrator access is required."}), 403
         return fn(*args, **kwargs)
     return wrapper
@@ -71,20 +74,23 @@ def health_check():
     try:
         clients.sqs.get_queue_url(QueueName=settings.sqs_queue_name)
         checks["sqs"] = "ok"
-    except Exception as exc:
-        checks["sqs"] = f"error: {exc}"
+    except Exception:
+        logger.warning("Health check failed for SQS", exc_info=True)
+        checks["sqs"] = "error"
         healthy = False
     try:
         clients.dynamodb_client.describe_table(TableName=settings.ddb_events_table)
         checks["dynamodb"] = "ok"
-    except Exception as exc:
-        checks["dynamodb"] = f"error: {exc}"
+    except Exception:
+        logger.warning("Health check failed for DynamoDB", exc_info=True)
+        checks["dynamodb"] = "error"
         healthy = False
     try:
         clients.s3.head_bucket(Bucket=settings.s3_bucket_name)
         checks["s3"] = "ok"
-    except Exception as exc:
-        checks["s3"] = f"error: {exc}"
+    except Exception:
+        logger.warning("Health check failed for S3", exc_info=True)
+        checks["s3"] = "error"
         healthy = False
 
     status_code = 200 if healthy else 503

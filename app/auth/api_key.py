@@ -13,8 +13,9 @@ def require_edge_api_key(fn):
         ctx = current_app.extensions["apex"]
         valid_keys = ctx["settings"].edge_api_keys
         payload = request.get_json(silent=True)
-        device_id = payload.get("device_id") if isinstance(payload, dict) else None
-        device = ctx["repo"].get_device_for_edge_auth(str(device_id)) if device_id else None
+        raw_device_id = payload.get("device_id") if isinstance(payload, dict) else None
+        device_id = raw_device_id.strip() if isinstance(raw_device_id, str) else None
+        device = ctx["repo"].get_device_for_edge_auth(device_id) if device_id else None
         owner_id = None
         if device and device.get("owner_user_id"):
             supplied_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
@@ -24,11 +25,14 @@ def require_edge_api_key(fn):
                 and device.get("status") == "active"
                 and owner is not None
                 and owner.get("status") == "active"
-                and hmac.compare_digest(supplied_hash, device.get("device_api_key_hash", ""))
+                and hmac.compare_digest(supplied_hash.encode("utf-8"), device.get("device_api_key_hash", "").encode("utf-8"))
             )
             owner_id = device["owner_user_id"]
         else:
-            allowed = bool(api_key) and api_key in valid_keys
+            supplied_bytes = api_key.encode("utf-8")
+            allowed = bool(api_key) and any(
+                hmac.compare_digest(supplied_bytes, k.encode("utf-8")) for k in valid_keys
+            )
         if not allowed:
             return (
                 jsonify(
