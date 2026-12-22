@@ -212,3 +212,62 @@ def test_custom_simulation_validation_and_delivery_ids(aws_env):
     first, second = response.json["deliveries"]
     assert first == second
     assert client.get("/api/v1/simulate/buffer").status_code == 403
+
+
+def test_device_rename_and_rotate_key(aws_env):
+    app = create_app(aws_env["settings"])
+    client = app.test_client()
+    assert client.post("/register", data={
+        "name": "Owner One", "email": "owner1@example.test",
+        "password": "StrongPassword123", "confirm_password": "StrongPassword123",
+    }).status_code == 302
+    reg = client.post("/api/v1/portal/devices", json={"name": "Old Name"}).get_json()
+    device_id = reg["device"]["device_id"]
+    old_key = reg["device_api_key"]
+
+    renamed = client.patch(f"/api/v1/portal/devices/{device_id}", json={"name": "New Sensor Name"})
+    assert renamed.status_code == 200
+    assert renamed.get_json()["device_name"] == "New Sensor Name"
+
+    rotated = client.post(f"/api/v1/portal/devices/{device_id}/rotate-key")
+    assert rotated.status_code == 200
+    new_key = rotated.get_json()["device_api_key"]
+    assert new_key != old_key
+
+    sample = {
+        "schema_version": "1.0",
+        "event_id": "evt-rotate-check-1",
+        "device_id": device_id,
+        "event_type": "telemetry",
+        "timestamp": "2026-12-22T05:00:00Z",
+        "sequence_number": 1,
+        "payload": {"temperature_c": 22.0},
+    }
+    assert client.post("/api/v1/events", json=sample, headers={"X-API-Key": old_key}).status_code == 401
+    assert client.post("/api/v1/events", json=sample, headers={"X-API-Key": new_key}).status_code == 202
+
+
+def test_mark_notifications_read_and_isolated(aws_env):
+    app = create_app(aws_env["settings"])
+    repo = app.extensions["apex"]["repo"]
+    u1 = new_user("Alert User One", "alert1@example.test", "StrongPassword123")
+    u2 = new_user("Alert User Two", "alert2@example.test", "StrongPassword123")
+    repo.create_user(u1)
+    repo.create_user(u2)
+    n1 = repo.record_notification(u1["user_id"], "event_completed", "First alert")
+    n2 = repo.record_notification(u1["user_id"], "event_completed", "Second alert")
+    n_other = repo.record_notification(u2["user_id"], "event_completed", "Other user alert")
+
+    c1 = app.test_client()
+    assert _login(c1, u1["email"]).status_code == 302
+    assert c1.post(f"/api/v1/portal/notifications/{n_other}/read").status_code == 404
+    assert c1.post(f"/api/v1/portal/notifications/{n1}/read").status_code == 200
+    items = c1.get("/api/v1/portal/notifications").get_json()["items"]
+    by_id = {item["notification_id"]: item["read"] for item in items}
+    assert by_id[n1] is True
+    assert by_id[n2] is False
+
+    res = c1.post("/api/v1/portal/notifications/read-all")
+    assert res.status_code == 200
+    assert res.get_json()["updated"] == 1
+    assert all(item["read"] for item in c1.get("/api/v1/portal/notifications").get_json()["items"])

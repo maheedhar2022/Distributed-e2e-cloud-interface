@@ -159,6 +159,29 @@ class DynamoDBRepository:
             scan_kwargs["ExclusiveStartKey"] = last_key
         return items
 
+    def mark_notification_read(self, user_id: str, notification_id: str) -> bool:
+        try:
+            self.notifications_table.update_item(
+                Key={"notification_id": notification_id},
+                UpdateExpression="SET #r = :read",
+                ConditionExpression="user_id = :uid",
+                ExpressionAttributeNames={"#r": "read"},
+                ExpressionAttributeValues={":read": True, ":uid": user_id},
+            )
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+
+    def mark_all_notifications_read(self, user_id: str) -> int:
+        updated = 0
+        for item in self.list_notifications(user_id, limit=200):
+            if not item.get("read"):
+                if self.mark_notification_read(user_id, item["notification_id"]):
+                    updated += 1
+        return updated
+
     def record_audit_log(
         self,
         category: str,
