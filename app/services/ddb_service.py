@@ -262,6 +262,10 @@ class DynamoDBRepository:
         items.sort(key=lambda x: x.get("processed_at", x.get("timestamp", "")), reverse=True)
         return items[:limit]
 
+    def save_local_device(self, device_id: str) -> None:
+        if self.local_accounts:
+            self.local_accounts.save_device(self.device_table, device_id)
+
     def get_device(self, device_id: str) -> Optional[Dict[str, Any]]:
         resp = self.device_table.get_item(Key={"device_id": device_id})
         item = resp.get("Item")

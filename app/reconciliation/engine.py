@@ -170,6 +170,8 @@ class ReconciliationEngine:
             is_delayed=is_delayed,
             window_status=window_status,
         )
+        if owner_user_id:
+            self.repo.save_local_device(event.device_id)
         if seq_outcome != "IN_ORDER":
             anomalies.append(seq_outcome)
         if filled_gap:
