@@ -17,6 +17,12 @@ from app.services.sns_service import SNSAlertService
 logger = logging.getLogger(__name__)
 
 
+def _safe_key_equal(supplied: str, expected: str) -> bool:
+    if not supplied or not expected:
+        return False
+    return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+
+
 def create_app(settings: Settings | None = None) -> Flask:
     """Application factory for APEX EventHub."""
     settings = settings or get_settings()
@@ -57,7 +63,7 @@ def create_app(settings: Settings | None = None) -> Flask:
             if session.get("user_role") == "admin":
                 return None
             supplied_key = request.headers.get("X-Admin-API-Key", "")
-            if supplied_key and hmac.compare_digest(supplied_key, settings.admin_api_key):
+            if _safe_key_equal(supplied_key, settings.admin_api_key):
                 return None
             return redirect(url_for("accounts.login_page", next="/dashboard"))
 
@@ -68,19 +74,23 @@ def create_app(settings: Settings | None = None) -> Flask:
                 if session.get("user_role") == "admin":
                     return None
                 supplied_key = request.headers.get("X-Admin-API-Key", "")
-                if supplied_key and hmac.compare_digest(supplied_key, settings.admin_api_key):
+                if _safe_key_equal(supplied_key, settings.admin_api_key):
                     return None
                 return jsonify({"error": "Forbidden", "message": "Administrator access is required."}), 403
             if session.get("user_id"):
                 return None
             supplied_key = request.headers.get("X-Admin-API-Key", "")
-            if supplied_key and hmac.compare_digest(supplied_key, settings.admin_api_key):
+            if _safe_key_equal(supplied_key, settings.admin_api_key):
                 return None
             return jsonify({"error": "Unauthorized", "message": "Sign in to access this endpoint."}), 401
 
     @app.after_request
     def _after_request(response):
         response.headers["X-Request-ID"] = getattr(g, "request_id", "")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         elapsed_ms = round((time.perf_counter() - getattr(g, "start_time", time.perf_counter())) * 1000.0, 2)
         if request.path.startswith("/api/"):
             logger.info(

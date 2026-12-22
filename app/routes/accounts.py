@@ -50,9 +50,14 @@ def _error(message: str, status: int = 400):
     return jsonify({"error": "Bad Request" if status < 500 else "Server Error", "message": message}), status
 
 
+def _json_dict() -> Dict[str, Any]:
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
 @account_bp.route("/api/v1/auth/register", methods=["POST"])
 def api_register():
-    body = request.get_json(silent=True) or {}
+    body = _json_dict()
     try:
         user = new_user(str(body.get("name", "")), str(body.get("email", "")), str(body.get("password", "")))
         _repo().create_user(user)
@@ -68,7 +73,7 @@ def api_register():
 
 @account_bp.route("/api/v1/auth/login", methods=["POST"])
 def api_login():
-    body = request.get_json(silent=True) or {}
+    body = _json_dict()
     try:
         email = validate_email(str(body.get("email", "")))
     except ValueError:
@@ -100,7 +105,7 @@ def api_me():
 
 @account_bp.route("/api/v1/auth/forgot-password", methods=["POST"])
 def forgot_password_api():
-    body = request.get_json(silent=True) or {}
+    body = _json_dict()
     try:
         email = validate_email(str(body.get("email", "")))
     except ValueError:
@@ -127,10 +132,9 @@ def _consume_reset_token(token: str, password: str):
         new_password = validate_password(password)
     except ValueError as exc:
         return str(exc), 400
-    candidates = _repo().users_table.scan(FilterExpression=Attr("reset_token_hash").eq(token_digest(token)), Limit=1).get("Items", []) if token else []
-    if not candidates:
+    user = _repo().get_user_by_reset_token(token_digest(token)) if token else None
+    if not user:
         return "This reset link is invalid or expired.", 400
-    user = candidates[0]
     try:
         expiry = datetime.fromisoformat(user.get("reset_expires_at", ""))
     except ValueError:
@@ -461,8 +465,6 @@ def login_page():
         if existing_user:
             return redirect(url_for("dashboard" if existing_user.get("role") == "admin" else "accounts.user_portal_page"))
         session.clear()
-    elif session.get("user_role") == "admin":
-        return redirect(url_for("dashboard"))
     error = None
     success = request.args.get("reset") == "success"
     if request.method == "POST":
@@ -526,8 +528,8 @@ def public_info_page(page: str):
         except ValueError:
             email = ""
         message_text = request.form.get("message", "").strip()
-        if not 2 <= len(name) <= 80 or not 1 <= len(message_text) <= 4000:
-            return render_template("info.html", title=pages[page][0], lead=pages[page][1], paragraphs=pages[page][2], sent=False, error="Enter your name and a message under 4000 characters."), 400
+        if not 2 <= len(name) <= 80 or not email or not 1 <= len(message_text) <= 4000:
+            return render_template("info.html", title=pages[page][0], lead=pages[page][1], paragraphs=pages[page][2], sent=False, error="Enter your name, a valid email address, and a message under 4000 characters."), 400
         settings = _ctx()["settings"]
         sent = False
         if settings.smtp_host and settings.smtp_sender and settings.support_email:

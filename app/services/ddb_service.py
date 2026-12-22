@@ -59,9 +59,30 @@ class DynamoDBRepository:
         return from_ddb(item) if item else None
 
     def get_user_by_id(self, user_id: str) -> Optional[Dict[str, Any]]:
-        resp = self.users_table.scan(FilterExpression=Attr("user_id").eq(user_id), Limit=1)
-        items = resp.get("Items", [])
-        return from_ddb(items[0]) if items else None
+        scan_kwargs: Dict[str, Any] = {"FilterExpression": Attr("user_id").eq(user_id)}
+        while True:
+            resp = self.users_table.scan(**scan_kwargs)
+            items = resp.get("Items", [])
+            if items:
+                return from_ddb(items[0])
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                return None
+            scan_kwargs["ExclusiveStartKey"] = last_key
+
+    def get_user_by_reset_token(self, token_hash: str) -> Optional[Dict[str, Any]]:
+        if not token_hash:
+            return None
+        scan_kwargs: Dict[str, Any] = {"FilterExpression": Attr("reset_token_hash").eq(token_hash)}
+        while True:
+            resp = self.users_table.scan(**scan_kwargs)
+            items = resp.get("Items", [])
+            if items:
+                return from_ddb(items[0])
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                return None
+            scan_kwargs["ExclusiveStartKey"] = last_key
 
     def create_user(self, user: Dict[str, Any]) -> None:
         self.users_table.put_item(Item=to_ddb(user), ConditionExpression="attribute_not_exists(email)")
