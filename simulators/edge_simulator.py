@@ -3,14 +3,31 @@ import json
 import os
 import random
 import sqlite3
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import requests
+
+RAW_BODY_KEY = "__apex_raw_body__"
+
+MALFORMED_VARIANTS = (
+    "invalid_json",
+    "missing_field",
+    "wrong_type",
+    "invalid_timestamp",
+    "missing_tz",
+    "bad_version",
+    "out_of_range",
+    "empty_payload",
+    "unexpected_field",
+    "oversized_payload",
+)
 
 
 @dataclass
@@ -26,6 +43,19 @@ class SimulatorConfig:
     base_backoff_sec: float = 0.25
     max_backoff_sec: float = 4.0
     request_timeout_sec: float = 5.0
+    # Configurable failure injection rates (0.0 to 1.0)
+    duplicate_rate: float = 0.0
+    delay_rate: float = 0.0
+    out_of_order_rate: float = 0.0
+    malformed_rate: float = 0.0
+    # Delay window settings
+    delay_min_sec: int = 45
+    delay_max_sec: int = 180
+    # Concurrent delivery / retry burst settings
+    concurrent_duplicates: int = 0
+    workers: int = 1
+    oversized_bytes: int = 70000
+    client_id: Optional[str] = None
 
 
 class PersistentLocalBuffer:
@@ -34,10 +64,11 @@ class PersistentLocalBuffer:
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
         self._init_db()
 
     def _init_db(self) -> None:
-        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS buffered_events (
@@ -53,7 +84,7 @@ class PersistentLocalBuffer:
             conn.commit()
 
     def enqueue(self, event: Dict[str, Any]) -> None:
-        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO buffered_events (event_id, device_id, payload_json, retry_count, created_at)
@@ -69,7 +100,7 @@ class PersistentLocalBuffer:
             conn.commit()
 
     def fetch_pending(self, limit: int = 50) -> List[Dict[str, Any]]:
-        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             rows = conn.execute(
                 "SELECT id, event_id, payload_json, retry_count FROM buffered_events ORDER BY id ASC LIMIT ?",
                 (limit,),
@@ -85,12 +116,12 @@ class PersistentLocalBuffer:
         ]
 
     def remove(self, row_id: int) -> None:
-        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute("DELETE FROM buffered_events WHERE id = ?", (row_id,))
             conn.commit()
 
     def increment_retry(self, row_id: int) -> None:
-        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 "UPDATE buffered_events SET retry_count = retry_count + 1 WHERE id = ?",
                 (row_id,),
@@ -98,7 +129,7 @@ class PersistentLocalBuffer:
             conn.commit()
 
     def count(self) -> int:
-        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             row = conn.execute("SELECT COUNT(*) FROM buffered_events").fetchone()
             return int(row[0]) if row else 0
 
@@ -120,6 +151,7 @@ class EdgeDeviceSimulator:
         self.sleep_fn = sleep_fn
         self.sequences: Dict[str, int] = {}
         self.sent_history: List[Dict[str, Any]] = []
+        self._client_id = config.client_id or f"sim-{uuid.uuid4().hex[:8]}"
 
     def device_ids(self) -> List[str]:
         return [
@@ -127,12 +159,24 @@ class EdgeDeviceSimulator:
             for i in range(self.config.devices)
         ]
 
+    def _has_custom_rates(self) -> bool:
+        return any(
+            r > 0.0
+            for r in (
+                self.config.duplicate_rate,
+                self.config.delay_rate,
+                self.config.out_of_order_rate,
+                self.config.malformed_rate,
+            )
+        )
+
     def build_valid_event(
         self,
         device_id: str,
         sequence_number: Optional[int] = None,
         delay_seconds: int = 0,
         event_id: Optional[str] = None,
+        client_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         if sequence_number is None:
             sequence_number = self.sequences.get(device_id, 0) + 1
@@ -157,26 +201,107 @@ class EdgeDeviceSimulator:
                 "region": device_id.split("-")[1] if "-" in device_id else "local",
                 "firmware": "1.4.2",
                 "simulated_delay_sec": delay_seconds,
+                "client_id": client_id or self._client_id,
             },
         }
 
-    def build_malformed_event(self, device_id: str) -> Dict[str, Any]:
-        variant = random.choice(["bad_version", "missing_tz", "out_of_range", "empty_payload"])
+    def build_duplicate_event(
+        self,
+        original: Dict[str, Any],
+        client_id: Optional[str] = None,
+        mutate_payload: bool = False,
+    ) -> Dict[str, Any]:
+        """Clone an existing event preserving event_id to simulate retry/multi-client duplicate."""
+        dup = json.loads(json.dumps(original))
+        dup.setdefault("metadata", {})["client_id"] = client_id or f"{self._client_id}-retry"
+        dup["metadata"]["simulated_duplicate"] = True
+        if mutate_payload and isinstance(dup.get("payload"), dict):
+            dup["payload"]["temperature_c"] = round(float(dup["payload"].get("temperature_c", 20.0)) + 15.0, 2)
+        return dup
+
+    def build_malformed_event(self, device_id: str, variant: Optional[str] = None) -> Dict[str, Any]:
+        variant = variant or random.choice(MALFORMED_VARIANTS)
+        if variant == "invalid_json":
+            return {
+                RAW_BODY_KEY: '{"event_id": "evt-broken", "device_id": "' + device_id + '", "payload": ',
+                "event_id": f"malformed-json-{uuid.uuid4().hex[:8]}",
+                "device_id": device_id,
+                "_malformed_variant": "invalid_json",
+            }
+
         base = self.build_valid_event(device_id)
         if variant == "bad_version":
             base["schema_version"] = "9.9"
         elif variant == "missing_tz":
             base["timestamp"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        elif variant == "invalid_timestamp":
+            base["timestamp"] = "2026-99-99Tnot-a-time"
+        elif variant == "missing_field":
+            base.pop(random.choice(["device_id", "timestamp", "sequence_number", "payload"]), None)
+        elif variant == "wrong_type":
+            field = random.choice(["sequence_number", "temperature_c"])
+            if field == "sequence_number":
+                base["sequence_number"] = "not-an-integer"
+            else:
+                base["payload"]["temperature_c"] = "very-hot"
         elif variant == "out_of_range":
             base["payload"]["temperature_c"] = 500.0
-        else:
+        elif variant == "empty_payload":
             base["payload"] = {}
+        elif variant == "unexpected_field":
+            base["unexpected_field"] = "injected-field"
+        elif variant == "oversized_payload":
+            base["metadata"]["blob"] = "X" * max(66000, self.config.oversized_bytes)
+        else:
+            base["schema_version"] = "9.9"
         return base
 
     def generate_scenario_events(self) -> List[Dict[str, Any]]:
         events: List[Dict[str, Any]] = []
         devices = self.device_ids()
         scenario = self.config.scenario.lower()
+        delay_lo = max(1, min(self.config.delay_min_sec, self.config.delay_max_sec))
+        delay_hi = max(delay_lo, self.config.delay_max_sec)
+
+        # If caller explicitly provided failure injection percentages (or selected simultaneous),
+        # apply independent probabilistic injection across all scenarios.
+        if self._has_custom_rates() or scenario == "simultaneous":
+            dup_rate = self.config.duplicate_rate if self._has_custom_rates() else 0.25
+            delay_rate = self.config.delay_rate if self._has_custom_rates() else 0.25
+            ooo_rate = self.config.out_of_order_rate if self._has_custom_rates() else 0.20
+            mal_rate = self.config.malformed_rate if self._has_custom_rates() else 0.20
+
+            for device_id in devices:
+                for _ in range(self.config.events_per_device):
+                    if random.random() < mal_rate:
+                        events.append(self.build_malformed_event(device_id))
+                        continue
+
+                    delay = random.randint(delay_lo, delay_hi) if random.random() < delay_rate else 0
+                    if random.random() < ooo_rate:
+                        seq = self.sequences.get(device_id, 0) + 1
+                        ahead = self.build_valid_event(device_id, sequence_number=seq + 2, delay_seconds=0)
+                        behind = self.build_valid_event(device_id, sequence_number=seq, delay_seconds=delay)
+                        events.append(ahead)
+                        events.append(behind)
+                        self.sent_history.append(ahead)
+                        self.sent_history.append(behind)
+                        primary = behind
+                    else:
+                        primary = self.build_valid_event(device_id, delay_seconds=delay)
+                        events.append(primary)
+                        self.sent_history.append(primary)
+
+                    if random.random() < dup_rate:
+                        source = random.choice(self.sent_history) if self.sent_history else primary
+                        events.append(
+                            self.build_duplicate_event(
+                                source,
+                                client_id=f"edge-client-{random.randint(2, 5)}",
+                                mutate_payload=(random.random() < 0.35),
+                            )
+                        )
+            return events
 
         for device_id in devices:
             for idx in range(self.config.events_per_device):
@@ -186,18 +311,31 @@ class EdgeDeviceSimulator:
                     evt = self.build_valid_event(device_id)
                     events.append(evt)
                     if idx % 3 == 0:
-                        events.append(dict(evt))  # exact same event_id
+                        events.append(self.build_duplicate_event(evt, mutate_payload=(idx % 2 == 0)))
+                elif scenario == "concurrent_duplicates":
+                    evt = self.build_valid_event(device_id)
+                    burst = max(2, self.config.concurrent_duplicates or 3)
+                    events.append(evt)
+                    for b in range(burst - 1):
+                        events.append(
+                            self.build_duplicate_event(
+                                evt,
+                                client_id=f"edge-concurrent-{b + 1}",
+                                mutate_payload=(b == 0),
+                            )
+                        )
                 elif scenario == "malformed":
                     if idx % 2 == 0:
-                        events.append(self.build_malformed_event(device_id))
+                        variant = MALFORMED_VARIANTS[(idx // 2) % len(MALFORMED_VARIANTS)]
+                        events.append(self.build_malformed_event(device_id, variant=variant))
                     else:
                         events.append(self.build_valid_event(device_id))
                 elif scenario == "delayed":
-                    delay = random.randint(45, 180) if idx % 2 == 0 else 0
+                    delay = random.randint(delay_lo, delay_hi) if idx % 2 == 0 else 0
                     events.append(self.build_valid_event(device_id, delay_seconds=delay))
                 elif scenario == "out_of_order":
                     seq = self.sequences.get(device_id, 0) + 1
-                    # Send seq+1 before seq, or skip a sequence
+                    # Send seq+2 before seq, leaving seq+1 as an open gap to detect
                     if idx % 4 == 1:
                         ahead = self.build_valid_event(device_id, sequence_number=seq + 2)
                         behind = self.build_valid_event(device_id, sequence_number=seq)
@@ -208,11 +346,11 @@ class EdgeDeviceSimulator:
                 else:  # mixed / chaos
                     roll = random.random()
                     if roll < 0.15 and self.sent_history:
-                        events.append(dict(random.choice(self.sent_history)))
+                        events.append(self.build_duplicate_event(random.choice(self.sent_history)))
                     elif roll < 0.25:
                         events.append(self.build_malformed_event(device_id))
                     elif roll < 0.40:
-                        events.append(self.build_valid_event(device_id, delay_seconds=random.randint(45, 150)))
+                        events.append(self.build_valid_event(device_id, delay_seconds=random.randint(delay_lo, delay_hi)))
                     elif roll < 0.55:
                         seq = self.sequences.get(device_id, 0) + 1
                         events.append(self.build_valid_event(device_id, sequence_number=seq + 2))
@@ -230,23 +368,42 @@ class EdgeDeviceSimulator:
             "Content-Type": "application/json",
             "X-API-Key": self.config.api_key,
         }
+        is_raw = RAW_BODY_KEY in event
         attempt = 0
         while attempt <= self.config.max_retries:
             try:
                 if simulate_outage:
                     raise requests.ConnectionError("Simulated edge network interruption")
 
-                resp = self.post_fn(
-                    self.config.api_url,
-                    json=event,
-                    headers=headers,
-                    timeout=self.config.request_timeout_sec,
-                )
+                if is_raw:
+                    resp = self.post_fn(
+                        self.config.api_url,
+                        data=event[RAW_BODY_KEY],
+                        headers=headers,
+                        timeout=self.config.request_timeout_sec,
+                    )
+                else:
+                    resp = self.post_fn(
+                        self.config.api_url,
+                        json=event,
+                        headers=headers,
+                        timeout=self.config.request_timeout_sec,
+                    )
                 if resp.status_code in (200, 202):
                     return {"status": "accepted", "http_status": resp.status_code, "event_id": event.get("event_id")}
-                if resp.status_code in (400, 422):
-                    # Client validation error — do not retry malformed payload endlessly
-                    return {"status": "rejected", "http_status": resp.status_code, "event_id": event.get("event_id")}
+                if resp.status_code in (400, 413, 422):
+                    # Client validation error — do not retry malformed/oversized payload endlessly
+                    failure_class = None
+                    try:
+                        failure_class = resp.json().get("failure_class")
+                    except Exception:
+                        pass
+                    return {
+                        "status": "rejected",
+                        "http_status": resp.status_code,
+                        "failure_class": failure_class,
+                        "event_id": event.get("event_id"),
+                    }
                 if resp.status_code in (401, 403):
                     return {"status": "unauthorized", "http_status": resp.status_code, "event_id": event.get("event_id")}
                 # 5xx or 429 -> retry
@@ -284,16 +441,40 @@ class EdgeDeviceSimulator:
 
     def run(self, simulate_outage: bool = False) -> Dict[str, Any]:
         events = self.generate_scenario_events()
-        summary = {"total": len(events), "accepted": 0, "rejected": 0, "buffered": 0, "unauthorized": 0}
+        summary: Dict[str, Any] = {
+            "total": len(events),
+            "accepted": 0,
+            "rejected": 0,
+            "buffered": 0,
+            "unauthorized": 0,
+            "rejection_classes": {},
+        }
         interval = 1.0 / self.config.rate_per_sec if self.config.rate_per_sec > 0 else 0.0
+        workers = max(1, int(self.config.workers))
+        if self.config.scenario.lower() == "concurrent_duplicates" and workers == 1:
+            workers = max(2, min(8, self.config.concurrent_duplicates or 3))
 
-        for idx, event in enumerate(events):
-            outage_now = simulate_outage and (idx % 2 == 0)
-            res = self.send_with_retry(event, simulate_outage=outage_now)
-            summary[res["status"]] = summary.get(res["status"], 0) + 1
-            if interval > 0:
-                self.sleep_fn(interval)
+        if workers > 1 and not simulate_outage:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(self.send_with_retry, event, False) for event in events]
+                for fut in as_completed(futures):
+                    res = fut.result()
+                    summary[res["status"]] = summary.get(res["status"], 0) + 1
+                    if res.get("failure_class"):
+                        fc = res["failure_class"]
+                        summary["rejection_classes"][fc] = summary["rejection_classes"].get(fc, 0) + 1
+        else:
+            for idx, event in enumerate(events):
+                outage_now = simulate_outage and (idx % 2 == 0)
+                res = self.send_with_retry(event, simulate_outage=outage_now)
+                summary[res["status"]] = summary.get(res["status"], 0) + 1
+                if res.get("failure_class"):
+                    fc = res["failure_class"]
+                    summary["rejection_classes"][fc] = summary["rejection_classes"].get(fc, 0) + 1
+                if interval > 0:
+                    self.sleep_fn(interval)
 
+        summary["workers"] = workers
         summary["buffered_in_db"] = self.buffer.count()
         return summary
 
@@ -307,9 +488,27 @@ def main() -> None:
     parser.add_argument("--rate", type=float, default=10.0)
     parser.add_argument(
         "--scenario",
-        choices=["normal", "duplicates", "malformed", "delayed", "out_of_order", "mixed", "network_outage"],
+        choices=[
+            "normal",
+            "duplicates",
+            "concurrent_duplicates",
+            "malformed",
+            "delayed",
+            "out_of_order",
+            "mixed",
+            "simultaneous",
+            "network_outage",
+        ],
         default="mixed",
     )
+    parser.add_argument("--duplicate-rate", type=float, default=0.0, help="Duplicate injection fraction (0.0-1.0)")
+    parser.add_argument("--delay-rate", type=float, default=0.0, help="Delayed delivery fraction (0.0-1.0)")
+    parser.add_argument("--out-of-order-rate", type=float, default=0.0, help="Out-of-order delivery fraction (0.0-1.0)")
+    parser.add_argument("--malformed-rate", type=float, default=0.0, help="Malformed payload fraction (0.0-1.0)")
+    parser.add_argument("--delay-min-sec", type=int, default=45)
+    parser.add_argument("--delay-max-sec", type=int, default=180)
+    parser.add_argument("--concurrent-duplicates", type=int, default=0, help="Copies sent per event in concurrent_duplicates scenario")
+    parser.add_argument("--workers", type=int, default=1, help="Concurrent sender threads simulating multiple edge clients")
     parser.add_argument("--flush-only", action="store_true", help="Retry buffered events without generating new ones")
     parser.add_argument("--flush-buffer", action="store_true", help="Flush offline buffer before exiting")
     parser.add_argument("--buffer-db", default="simulators/buffers/edge_buffer.db")
@@ -323,6 +522,14 @@ def main() -> None:
         rate_per_sec=args.rate,
         scenario=args.scenario if args.scenario != "network_outage" else "normal",
         buffer_db_path=args.buffer_db,
+        duplicate_rate=max(0.0, min(1.0, args.duplicate_rate)),
+        delay_rate=max(0.0, min(1.0, args.delay_rate)),
+        out_of_order_rate=max(0.0, min(1.0, args.out_of_order_rate)),
+        malformed_rate=max(0.0, min(1.0, args.malformed_rate)),
+        delay_min_sec=args.delay_min_sec,
+        delay_max_sec=args.delay_max_sec,
+        concurrent_duplicates=args.concurrent_duplicates,
+        workers=args.workers,
     )
     sim = EdgeDeviceSimulator(cfg)
     if args.flush_only:

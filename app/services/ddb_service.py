@@ -139,6 +139,26 @@ class DynamoDBRepository:
         )
         return [from_ddb(item) for item in resp.get("Items", [])]
 
+    def _scan_all(
+        self,
+        table: Any,
+        max_items: Optional[int] = None,
+        filter_expression: Any = None,
+    ) -> List[Dict[str, Any]]:
+        """Paginate through a DynamoDB table scan so FilterExpression/1MB pages do not truncate results."""
+        items: List[Dict[str, Any]] = []
+        scan_kwargs: Dict[str, Any] = {}
+        if filter_expression is not None:
+            scan_kwargs["FilterExpression"] = filter_expression
+        while True:
+            resp = table.scan(**scan_kwargs)
+            items.extend(from_ddb(i) for i in resp.get("Items", []))
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key or (max_items is not None and len(items) >= max_items):
+                break
+            scan_kwargs["ExclusiveStartKey"] = last_key
+        return items
+
     def record_audit_log(
         self,
         category: str,
@@ -164,6 +184,51 @@ class DynamoDBRepository:
         )
         self.audit_table.put_item(Item=item)
         return audit_id
+
+    def record_rejection(
+        self,
+        rejection_id: str,
+        failure_class: str,
+        message: str,
+        http_status: int,
+        s3_uri: Optional[str] = None,
+        event_id: Optional[str] = None,
+        device_id: Optional[str] = None,
+        failure_classes: Optional[List[str]] = None,
+        validator: str = "json_schema+pydantic",
+        errors: Optional[List[Dict[str, Any]]] = None,
+        payload_bytes: Optional[int] = None,
+        owner_user_id: Optional[str] = None,
+    ) -> str:
+        """Persist a classified payload rejection record in the existing apex-audit-logs table."""
+        details: Dict[str, Any] = {
+            "rejection_id": rejection_id,
+            "failure_class": failure_class,
+            "failure_classes": failure_classes or [failure_class],
+            "validator": validator,
+            "http_status": http_status,
+            "errors": errors or [],
+            "payload_bytes": payload_bytes,
+            "s3_uri": s3_uri,
+            "user_id": owner_user_id,
+        }
+        return self.record_audit_log(
+            category="INGESTION",
+            action="REJECTED_MALFORMED",
+            message=message,
+            event_id=event_id,
+            device_id=device_id,
+            details=details,
+        )
+
+    def list_rejections(self, limit: int = 200) -> List[Dict[str, Any]]:
+        """List persisted payload rejection records newest-first."""
+        items = self._scan_all(
+            self.audit_table,
+            filter_expression=Attr("action").eq("REJECTED_MALFORMED"),
+        )
+        items.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
+        return items[:limit]
 
     def get_event(self, event_id: str, owner_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         resp = self.events_table.get_item(Key={"event_id": event_id})
@@ -193,13 +258,9 @@ class DynamoDBRepository:
         filter_expression = filters[0] if filters else None
         for expression in filters[1:]:
             filter_expression = filter_expression & expression
-        scan_args: Dict[str, Any] = {"Limit": limit}
-        if filter_expression is not None:
-            scan_args["FilterExpression"] = filter_expression
-        resp = self.events_table.scan(**scan_args)
-        items = [from_ddb(i) for i in resp.get("Items", [])]
+        items = self._scan_all(self.events_table, filter_expression=filter_expression)
         items.sort(key=lambda x: x.get("processed_at", x.get("timestamp", "")), reverse=True)
-        return items
+        return items[:limit]
 
     def save_local_device(self, device_id: str) -> None:
         if self.local_accounts:
@@ -242,22 +303,19 @@ class DynamoDBRepository:
             )
             items = [from_ddb(i) for i in resp.get("Items", [])]
         else:
-            resp = self.attempts_table.scan(Limit=limit)
-            items = [from_ddb(i) for i in resp.get("Items", [])]
+            items = self._scan_all(self.attempts_table)
         items.sort(key=lambda x: x.get("attempted_at", ""), reverse=True)
-        return items
+        return items[:limit]
 
     def list_reconciliations(self, limit: int = 200) -> List[Dict[str, Any]]:
-        resp = self.reconciliations_table.scan(Limit=limit)
-        items = [from_ddb(i) for i in resp.get("Items", [])]
+        items = self._scan_all(self.reconciliations_table)
         items.sort(key=lambda x: x.get("reconciled_at", ""), reverse=True)
-        return items
+        return items[:limit]
 
     def list_audit_logs(self, limit: int = 100) -> List[Dict[str, Any]]:
-        resp = self.audit_table.scan(Limit=limit)
-        items = [from_ddb(i) for i in resp.get("Items", [])]
+        items = self._scan_all(self.audit_table)
         items.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
-        return items
+        return items[:limit]
 
     def list_user_activity(self, user_id: str, limit: int = 100) -> List[Dict[str, Any]]:
         resp = self.audit_table.scan(

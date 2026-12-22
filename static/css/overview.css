@@ -21,6 +21,20 @@ small,th,.metrics{color:#56647c;font-size:13px}
 .tag{background:#edf0fa;padding:4px 10px;border-radius:20px;font-size:12px;font-weight:650;text-transform:capitalize}
 .good{background:#d9f8ef;color:#07654f}
 .warn{background:#fff1db;color:#904300}
+.bad{background:#ffe4ea;color:#9e1c38}
+.analytics-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:16px}
+.analytics-grid .card{margin-bottom:0}
+.scenario-card h2{font-size:16px}
+.kv{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0 10px}
+.kv div{background:#f7f8fc;padding:8px 10px;border-radius:9px}
+.kv dt{font-size:11px;color:#56647c}
+.kv dd{margin:2px 0 0;font-size:16px;font-weight:700;color:#19233d}
+.sublist{display:flex;flex-wrap:wrap;gap:6px;min-height:24px;align-items:center}
+.sublist .tag{font-size:11px;text-transform:none;padding:3px 8px}
+.sim-options{margin-top:12px}
+.sim-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
+.sim-grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#56647c;font-weight:600}
+.sim-grid input{width:100%}
 [role=alert]:not(:empty){background:#ffe8ec;color:#98243b;padding:12px;border-radius:8px;margin-bottom:16px}
 .card,dialog{border:1px solid #dfe4ee;background:white;padding:20px;border-radius:15px;box-shadow:0 3px 8px #1e315405;color:inherit}
 .card{margin-bottom:16px}
@@ -48,8 +62,13 @@ td:only-child{text-align:center;padding:34px;color:#56647c}
 dialog{width:min(720px,94%)}
 dialog::backdrop{background:#10173388}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:960px){
+.analytics-grid{grid-template-columns:1fr}
+.sim-grid{grid-template-columns:repeat(2,1fr)}
+}
 @media(max-width:740px){
 .metrics,#details{grid-template-columns:repeat(2,1fr);gap:8px}
+.kv{grid-template-columns:repeat(2,1fr)}
 .card{padding:13px}
 .row{gap:7px}
 .toolbar small{margin:0}
