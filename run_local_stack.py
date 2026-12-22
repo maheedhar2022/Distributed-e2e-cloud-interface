@@ -28,7 +28,7 @@ def main() -> None:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT)
     env["APP_ENV"] = "local"
-    env["APEX_LOCAL_ACCOUNTS_DB"] = str(ROOT / ".local" / "accounts.sqlite3")
+    env["RELAYGRID_LOCAL_ACCOUNTS_DB"] = str(ROOT / ".local" / "accounts.sqlite3")
     env["AWS_ENDPOINT_URL"] = "http://127.0.0.1:5000"
     env["AWS_ACCESS_KEY_ID"] = "test"
     env["AWS_SECRET_ACCESS_KEY"] = "test"
@@ -87,7 +87,7 @@ def main() -> None:
         )
 
         print("\n===================================================", flush=True)
-        print("APEX EventHub is LIVE!", flush=True)
+        print("RelayGrid is LIVE!", flush=True)
         print("Dashboard URL : http://127.0.0.1:8000", flush=True)
         print("API Health    : http://127.0.0.1:8000/api/v1/health", flush=True)
         print("Moto Server   : http://127.0.0.1:5000/moto-api/", flush=True)
@@ -108,7 +108,7 @@ def main() -> None:
                     p.wait(timeout=5)
                 except Exception:
                     p.kill()
-        print("APEX EventHub stack stopped.", flush=True)
+        print("RelayGrid stack stopped.", flush=True)
 
 
 if __name__ == "__main__":

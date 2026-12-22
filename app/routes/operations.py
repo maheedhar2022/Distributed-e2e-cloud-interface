@@ -30,7 +30,7 @@ def _inspect(message):
 
 @operations_bp.get("/dead-letters")
 def inspect_dead_letters():
-    ctx = current_app.extensions["apex"]
+    ctx = current_app.extensions["relaygrid"]
     url = _queue(ctx, ctx["settings"].sqs_dlq_name)
     messages = ctx["clients"].sqs.receive_message(
         QueueUrl=url, MaxNumberOfMessages=10, VisibilityTimeout=0,
@@ -44,7 +44,7 @@ def replay():
     body = request.get_json()
     if not isinstance(body, dict) or not isinstance(body.get("id"), str) or not body["id"]:
         return jsonify(message="Select a message."), 400
-    ctx = current_app.extensions["apex"]
+    ctx = current_app.extensions["relaygrid"]
     settings = ctx["settings"]
     sqs = ctx["clients"].sqs
     dlq = _queue(ctx, settings.sqs_dlq_name)
@@ -78,7 +78,7 @@ def replay():
 
 @operations_bp.get("/benchmark-report")
 def benchmark_report():
-    ctx = current_app.extensions["apex"]
+    ctx = current_app.extensions["relaygrid"]
     settings = ctx["settings"]
     if settings.is_local:
         path = Path(current_app.root_path).parent / "benchmarks/results/benchmark_summary.json"

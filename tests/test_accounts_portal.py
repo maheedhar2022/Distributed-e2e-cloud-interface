@@ -23,7 +23,7 @@ def test_registration_hashes_password_and_logs_user_in(aws_env):
         "confirm_password": "StrongPassword123",
     })
     assert response.status_code == 302
-    user = app.extensions["apex"]["repo"].get_user("edge-user@example.test")
+    user = app.extensions["relaygrid"]["repo"].get_user("edge-user@example.test")
     assert user["role"] == "user"
     assert user["password_hash"] != "StrongPassword123"
     assert user["password_hash"].startswith("scrypt:")
@@ -32,7 +32,7 @@ def test_registration_hashes_password_and_logs_user_in(aws_env):
 
 def test_user_device_and_event_data_are_isolated(aws_env):
     app = create_app(aws_env["settings"])
-    repo = app.extensions["apex"]["repo"]
+    repo = app.extensions["relaygrid"]["repo"]
     first = new_user("First User", "first@example.test", "StrongPassword123")
     second = new_user("Second User", "second@example.test", "StrongPassword123")
     repo.create_user(first)
@@ -80,7 +80,7 @@ def test_user_device_and_event_data_are_isolated(aws_env):
 
 def test_admin_role_requires_controlled_account_and_can_manage_users(aws_env):
     app = create_app(aws_env["settings"])
-    repo = app.extensions["apex"]["repo"]
+    repo = app.extensions["relaygrid"]["repo"]
     regular = new_user("Regular Person", "regular@example.test", "StrongPassword123")
     admin = new_user("Admin Person", "admin@example.test", "StrongPassword123", role="admin")
     repo.create_user(regular)
@@ -122,14 +122,14 @@ def test_login_clears_stale_session_instead_of_redirecting_forever(aws_env):
 
     response = client.get("/login?next=/portal")
     assert response.status_code == 200
-    assert b"Sign in to EventHub" in response.data
+    assert b"Sign in to RelayGrid" in response.data
     with client.session_transaction() as browser_session:
         assert "user_id" not in browser_session
 
 
 def test_portal_simulation_uses_queue_and_audits_invalid_payload(aws_env):
     app = create_app(aws_env["settings"])
-    repo = app.extensions["apex"]["repo"]
+    repo = app.extensions["relaygrid"]["repo"]
     user = new_user("Simulator User", "simulator@example.test", "StrongPassword123")
     repo.create_user(user)
     client = app.test_client()
@@ -152,7 +152,7 @@ def test_portal_simulation_uses_queue_and_audits_invalid_payload(aws_env):
 
 def test_password_reset_token_is_hashed_single_use_and_password_is_replaced(aws_env):
     app = create_app(aws_env["settings"])
-    repo = app.extensions["apex"]["repo"]
+    repo = app.extensions["relaygrid"]["repo"]
     user = new_user("Reset User", "reset@example.test", "StrongPassword123")
     repo.create_user(user)
     token = "one-time-reset-token"
@@ -171,7 +171,7 @@ def test_local_login_after_emulator_restart(aws_env, tmp_path):
     from app.services.local_accounts import LocalAccounts
 
     app = create_app(aws_env["settings"])
-    repo = app.extensions["apex"]["repo"]
+    repo = app.extensions["relaygrid"]["repo"]
     path = tmp_path / "accounts.sqlite3"
     repo.local_accounts = LocalAccounts(path)
     email = "restart@example.test"
@@ -186,7 +186,7 @@ def test_local_login_after_emulator_restart(aws_env, tmp_path):
     assert repo.get_user(email) is None
 
     restarted = create_app(aws_env["settings"])
-    restored = restarted.extensions["apex"]["repo"]
+    restored = restarted.extensions["relaygrid"]["repo"]
     LocalAccounts(path).restore(restored.users_table)
     assert restored.get_user(email)["user_id"] == original["user_id"]
     client = restarted.test_client()
@@ -249,7 +249,7 @@ def test_device_rename_and_rotate_key(aws_env):
 
 def test_mark_notifications_read_and_isolated(aws_env):
     app = create_app(aws_env["settings"])
-    repo = app.extensions["apex"]["repo"]
+    repo = app.extensions["relaygrid"]["repo"]
     u1 = new_user("Alert User One", "alert1@example.test", "StrongPassword123")
     u2 = new_user("Alert User Two", "alert2@example.test", "StrongPassword123")
     repo.create_user(u1)

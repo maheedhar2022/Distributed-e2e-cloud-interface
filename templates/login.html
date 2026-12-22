@@ -4,13 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#f8f7fc" />
-  <title>Sign in — APEX EventHub</title>
+  <title>Sign in — RelayGrid</title>
   <link rel="stylesheet" href="/static/css/dashboard.css" />
   <link rel="stylesheet" href="/static/css/auth.css" />
+<link rel="icon" type="image/svg+xml" href="/static/relaygrid.svg">
 </head>
 <body class="auth-page login-page">
   <header class="auth-nav">
-    <a class="brand-lockup" href="/" aria-label="APEX EventHub home"><span class="brand-mark">A</span><span>APEX <b>EventHub</b></span></a>
+    <a class="brand-lockup" href="/" aria-label="RelayGrid home"><img class="brand-mark" src="/static/relaygrid.svg" alt=""><span>RelayGrid</span></a>
     <a class="button-quiet" href="/">← Back to home</a>
   </header>
   <main class="login-layout">
@@ -18,13 +19,13 @@
       <div class="eyebrow"><span></span> SECURE WORKSPACE</div>
       <h1>Your event operations,<br /><em>all in one view.</em></h1>
       <p>Sign in to manage your devices and events. Administrator accounts open the global operations console.</p>
-      <div class="login-aside-art"><div class="art-ring ring-a"></div><div class="art-ring ring-b"></div><div class="art-center">A</div><span class="art-node node-a">✓</span><span class="art-node node-b">↺</span><span class="art-node node-c">◷</span></div>
+      <div class="login-aside-art"><div class="art-ring ring-a"></div><div class="art-ring ring-b"></div><div class="art-center">R</div><span class="art-node node-a">✓</span><span class="art-node node-b">↺</span><span class="art-node node-c">◷</span></div>
     </section>
     <section class="login-card-wrap">
       <form class="login-card" method="post" action="/login">
         <div class="login-card-icon">↗</div>
         <span class="eyebrow">WELCOME BACK</span>
-        <h2>Sign in to EventHub</h2>
+        <h2>Sign in to RelayGrid</h2>
         <p class="login-intro">Use your account email and password.</p>
         {% if error %}<div class="login-error" role="alert">{{ error }}</div>{% endif %}
         {% if reset_success %}<div class="login-success" role="status">Your password was updated. Sign in with the new password.</div>{% endif %}
@@ -35,7 +36,7 @@
         <a class="forgot-inline" href="/forgot-password">Forgot password?</a>
         <button class="button-primary login-submit" type="submit">Continue <span aria-hidden="true">→</span></button>
         <p class="login-footnote"><span>▣</span> Your session uses a protected, HTTP-only cookie.</p>
-        <p class="login-register-prompt">New to EventHub? <a href="/register">Create an account</a></p>
+        <p class="login-register-prompt">New to RelayGrid? <a href="/register">Create an account</a></p>
       </form>
       <details class="admin-login"{% if request.form.get('admin_key') %} open{% endif %}>
         <summary>Administrator sign in</summary>

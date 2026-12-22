@@ -152,7 +152,7 @@ class SQSWorker:
 
         signal.signal(signal.SIGINT, _stop)
         signal.signal(signal.SIGTERM, _stop)
-        logger.info("APEX EventHub SQS Worker started")
+        logger.info("RelayGrid SQS Worker started")
         while self._running:
             try:
                 self.poll_once()

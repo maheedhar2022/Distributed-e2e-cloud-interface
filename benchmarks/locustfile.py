@@ -11,7 +11,7 @@ class EdgeDeviceUser(HttpUser):
     wait_time = between(0.05, 0.2)
     headers = {
         "Content-Type": "application/json",
-        "X-API-Key": os.getenv("APEX_EDGE_API_KEY", "apex-edge-key-01"),
+        "X-API-Key": os.getenv("RELAYGRID_EDGE_API_KEY", "relaygrid-edge-key-01"),
     }
 
     def on_start(self):

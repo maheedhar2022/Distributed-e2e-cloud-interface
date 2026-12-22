@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import requests
 
-RAW_BODY_KEY = "__apex_raw_body__"
+RAW_BODY_KEY = "__relaygrid_raw_body__"
 
 MALFORMED_VARIANTS = (
     "invalid_json",
@@ -36,7 +36,7 @@ MALFORMED_VARIANTS = (
 @dataclass
 class SimulatorConfig:
     api_url: str = "http://127.0.0.1:8000/api/v1/events"
-    api_key: str = "apex-edge-key-01"
+    api_key: str = "relaygrid-edge-key-01"
     devices: int = 3
     events_per_device: int = 10
     rate_per_sec: float = 5.0
@@ -501,10 +501,10 @@ class EdgeDeviceSimulator:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="APEX EventHub Distributed Edge Simulator")
-    parser.add_argument("--api-url", default=os.getenv("APEX_API_URL", "http://127.0.0.1:8000/api/v1/events"))
-    parser.add_argument("--api-key", default=os.getenv("APEX_EDGE_API_KEY", "apex-edge-key-01"))
-    parser.add_argument("--device-id", default=os.getenv("APEX_DEVICE_ID"), help="Use one portal device")
+    parser = argparse.ArgumentParser(description="RelayGrid Distributed Edge Simulator")
+    parser.add_argument("--api-url", default=os.getenv("RELAYGRID_API_URL", "http://127.0.0.1:8000/api/v1/events"))
+    parser.add_argument("--api-key", default=os.getenv("RELAYGRID_EDGE_API_KEY", "relaygrid-edge-key-01"))
+    parser.add_argument("--device-id", default=os.getenv("RELAYGRID_DEVICE_ID"), help="Use one portal device")
     parser.add_argument("--check", action="store_true", help="Verify device credentials without sending events")
     parser.add_argument("--devices", type=int, default=3)
     parser.add_argument("--events-per-device", type=int, default=10)
@@ -544,9 +544,9 @@ def main() -> None:
     if endpoint.scheme != "https" and not (local and endpoint.scheme == "http"):
         parser.error("Remote devices require an HTTPS endpoint")
     if args.check and not args.device_id:
-        parser.error("--check requires --device-id or APEX_DEVICE_ID")
-    if args.device_id and args.api_key == "apex-edge-key-01":
-        parser.error("Set APEX_EDGE_API_KEY to the registered device key")
+        parser.error("--check requires --device-id or RELAYGRID_DEVICE_ID")
+    if args.device_id and args.api_key == "relaygrid-edge-key-01":
+        parser.error("Set RELAYGRID_EDGE_API_KEY to the registered device key")
     if not args.buffer_db:
         args.buffer_db = "simulators/buffers/edge_buffer.db"
         if args.device_id or not local:

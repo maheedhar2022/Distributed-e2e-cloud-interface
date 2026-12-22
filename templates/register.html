@@ -1,10 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Create account — APEX EventHub</title><link rel="stylesheet" href="/static/css/dashboard.css" /><link rel="stylesheet" href="/static/css/auth.css" /></head>
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Create account — RelayGrid</title><link rel="stylesheet" href="/static/css/dashboard.css" /><link rel="stylesheet" href="/static/css/auth.css" /><link rel="icon" type="image/svg+xml" href="/static/relaygrid.svg">
+</head>
 <body class="auth-page login-page">
-  <header class="auth-nav"><a class="brand-lockup" href="/"><span class="brand-mark">A</span><span>APEX <b>EventHub</b></span></a><a class="button-quiet" href="/login">Already have an account? Sign in</a></header>
+  <header class="auth-nav"><a class="brand-lockup" href="/"><img class="brand-mark" src="/static/relaygrid.svg" alt=""><span>RelayGrid</span></a><a class="button-quiet" href="/login">Already have an account? Sign in</a></header>
   <main class="login-layout register-layout">
-    <section class="login-aside"><div class="eyebrow"><span></span> YOUR EDGE WORKSPACE</div><h1>Bring your devices<br /><em>into focus.</em></h1><p>Create your account to register devices, submit demonstration events, and see only the activity that belongs to you.</p><div class="login-aside-art"><div class="art-ring ring-a"></div><div class="art-ring ring-b"></div><div class="art-center">A</div><span class="art-node node-a">✓</span><span class="art-node node-b">↺</span><span class="art-node node-c">◷</span></div></section>
+    <section class="login-aside"><div class="eyebrow"><span></span> YOUR EDGE WORKSPACE</div><h1>Bring your devices<br /><em>into focus.</em></h1><p>Create your account to register devices, submit demonstration events, and see only the activity that belongs to you.</p><div class="login-aside-art"><div class="art-ring ring-a"></div><div class="art-ring ring-b"></div><div class="art-center">R</div><span class="art-node node-a">✓</span><span class="art-node node-b">↺</span><span class="art-node node-c">◷</span></div></section>
     <section class="login-card-wrap"><form class="login-card" method="post" action="/register"><div class="login-card-icon">＋</div><span class="eyebrow">GET STARTED</span><h2>Create your account</h2><p class="login-intro">Registration creates a standard user account.</p>
       {% if error %}<div class="login-error" role="alert">{{ error }}</div>{% endif %}
       <label for="name">Full name</label><input id="name" name="name" autocomplete="name" minlength="2" maxlength="80" required />

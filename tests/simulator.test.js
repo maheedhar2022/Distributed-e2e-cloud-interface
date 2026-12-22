@@ -23,7 +23,7 @@ test("preview matches request and reconnect preserves buffered telemetry", async
   get("sim-battery").valueAsNumber = 90;
   vm.runInNewContext(fs.readFileSync("static/js/simulator.js","utf8"),context);
   const submit = () => get("event-sim-form").onsubmit({preventDefault() {}});
-  const read = () => JSON.parse(storage.get("eventhub.offline.test"));
+  const read = () => JSON.parse(storage.get("relaygrid.offline.test"));
   const preview = JSON.parse(get("request-body").textContent);
   assert.equal(preview.delay_seconds,80);
   context.api = async (path,options) => {

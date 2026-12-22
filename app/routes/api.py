@@ -34,7 +34,7 @@ api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
 
 def _ctx() -> Dict[str, Any]:
-    return current_app.extensions["apex"]
+    return current_app.extensions["relaygrid"]
 
 
 def _admin_required(fn):

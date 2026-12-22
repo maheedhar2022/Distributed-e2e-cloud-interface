@@ -33,7 +33,7 @@ def from_ddb(obj: Any) -> Any:
 
 
 class DynamoDBRepository:
-    """Data access repository for APEX EventHub DynamoDB tables."""
+    """Data access repository for RelayGrid DynamoDB tables."""
 
     def __init__(self, clients: AWSClientBundle, settings: Settings) -> None:
         self.settings = settings
@@ -223,7 +223,7 @@ class DynamoDBRepository:
         payload_bytes: Optional[int] = None,
         owner_user_id: Optional[str] = None,
     ) -> str:
-        """Persist a classified payload rejection record in the existing apex-audit-logs table."""
+        """Persist a classified payload rejection record in the existing relaygrid-audit-logs table."""
         details: Dict[str, Any] = {
             "rejection_id": rejection_id,
             "failure_class": failure_class,

@@ -108,12 +108,12 @@ def main() -> None:
                 raise RuntimeError(f"Stop the local stack first: port {port} is in use")
     sys.path.insert(0, str(ROOT))
     env["API_PORT"] = "8000"
-    env["APEX_API_URL"] = API + "/events"
+    env["RELAYGRID_API_URL"] = API + "/events"
     for key in ("APP_ENV", "AWS_ENDPOINT_URL", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "API_PORT"):
         os.environ[key] = env[key]
     from app.config import Settings
     settings = Settings()
-    env["APEX_EDGE_API_KEY"] = settings.edge_api_keys[0]
+    env["RELAYGRID_EDGE_API_KEY"] = settings.edge_api_keys[0]
     procs = []
     try:
         print("1. Starting Moto Server on 127.0.0.1:5000...")
@@ -135,7 +135,7 @@ def main() -> None:
 
         health = requests.get("http://127.0.0.1:8000/api/v1/health", timeout=5).json()
         dash_resp = requests.get("http://127.0.0.1:8000/", timeout=5)
-        assert dash_resp.status_code == 200 and "APEX EventHub" in dash_resp.text
+        assert dash_resp.status_code == 200 and "RelayGrid" in dash_resp.text
         print(f"   Health: {health['status']} | Dashboard HTML: HTTP {dash_resp.status_code}")
 
         outage = probe(settings, start_worker)

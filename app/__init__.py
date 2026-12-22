@@ -27,7 +27,7 @@ def _safe_key_equal(supplied: str, expected: str) -> bool:
 
 
 def create_app(settings: Settings | None = None) -> Flask:
-    """Application factory for APEX EventHub."""
+    """Application factory for RelayGrid."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
@@ -44,7 +44,7 @@ def create_app(settings: Settings | None = None) -> Flask:
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
 
     clients = AWSClientBundle(settings)
-    app.extensions["apex"] = {
+    app.extensions["relaygrid"] = {
         "settings": settings,
         "weather": WeatherClient(settings.openweather_api_key),
         "clients": clients,
@@ -58,7 +58,7 @@ def create_app(settings: Settings | None = None) -> Flask:
         g.request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
         g.start_time = time.perf_counter()
         if session.get("user_id") and session.get("user_id") != "admin-api-key" and (request.path == "/dashboard" or request.path.startswith("/api/v1/")):
-            user = app.extensions["apex"]["repo"].get_user(session.get("user_email", ""))
+            user = app.extensions["relaygrid"]["repo"].get_user(session.get("user_email", ""))
             if not user or user.get("status") != "active" or user.get("user_id") != session.get("user_id"):
                 session.clear()
             else:
@@ -114,7 +114,7 @@ def create_app(settings: Settings | None = None) -> Flask:
     def _payload_too_large(_err):
         if request.path == "/api/v1/events":
             rejection_id = f"rej-{uuid.uuid4()}"
-            ext = app.extensions["apex"]
+            ext = app.extensions["relaygrid"]
             payload_bytes = request.content_length
             max_bytes = settings.max_content_length
             msg = f"Request exceeds size limit ({max_bytes} bytes)."

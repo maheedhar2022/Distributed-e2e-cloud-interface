@@ -19,7 +19,7 @@ class WeatherTests(unittest.TestCase):
         self.repo.get_device.return_value = {"owner_user_id": "one", "status": "active", "last_sequence": 7}
         self.repo.get_event.return_value = None
         self.clients = MagicMock()
-        self.app.extensions["apex"] = dict(repo=self.repo, clients=self.clients, settings=MagicMock(),
+        self.app.extensions["relaygrid"] = dict(repo=self.repo, clients=self.clients, settings=MagicMock(),
                                             weather=WeatherClient("provider-secret"))
         self.client = self.app.test_client()
         with self.client.session_transaction() as session:
@@ -62,7 +62,7 @@ class WeatherTests(unittest.TestCase):
         self.fetch.assert_not_called()
 
     def test_missing_key(self):
-        self.app.extensions["apex"]["weather"] = WeatherClient("")
+        self.app.extensions["relaygrid"]["weather"] = WeatherClient("")
         self.assertEqual(self.client.post(self.url + "preview", json=self.body).status_code, 503)
         self.fetch.assert_not_called()
 
