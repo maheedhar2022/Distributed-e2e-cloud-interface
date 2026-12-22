@@ -28,6 +28,7 @@ def main() -> None:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT)
     env["APP_ENV"] = "local"
+    env["APEX_LOCAL_ACCOUNTS_DB"] = str(ROOT / ".local" / "accounts.sqlite3")
     env["AWS_ENDPOINT_URL"] = "http://127.0.0.1:5000"
     env["AWS_ACCESS_KEY_ID"] = "test"
     env["AWS_SECRET_ACCESS_KEY"] = "test"

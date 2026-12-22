@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime, timezone
 
 from app.config import Settings
+from app.services.local_accounts import LocalAccounts
 from app.services.aws_clients import AWSClientBundle
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
@@ -44,6 +45,15 @@ class DynamoDBRepository:
         self.users_table = clients.dynamodb.Table(settings.ddb_users_table)
         self.notifications_table = clients.dynamodb.Table(settings.ddb_notifications_table)
 
+        self.local_accounts = (
+            LocalAccounts(settings.local_accounts_db)
+            if settings.is_local and settings.local_accounts_db else None
+        )
+
+    def _save_local_account(self, email: str) -> None:
+        if self.local_accounts:
+            self.local_accounts.save(self.get_user(email))
+
     def get_user(self, email: str) -> Optional[Dict[str, Any]]:
         item = self.users_table.get_item(Key={"email": email.lower()}, ConsistentRead=True).get("Item")
         return from_ddb(item) if item else None
@@ -56,6 +66,8 @@ class DynamoDBRepository:
     def create_user(self, user: Dict[str, Any]) -> None:
         self.users_table.put_item(Item=to_ddb(user), ConditionExpression="attribute_not_exists(email)")
 
+        self._save_local_account(user["email"])
+
     def update_user(self, email: str, **fields: Any) -> None:
         names = {f"#f{i}": key for i, key in enumerate(fields)}
         values = {f":v{i}": to_ddb(value) for i, value in enumerate(fields.values())}
@@ -67,6 +79,8 @@ class DynamoDBRepository:
             ExpressionAttributeValues=values,
         )
 
+        self._save_local_account(email)
+
     def consume_password_reset(self, email: str, token_hash: str, new_hash: str, now_iso: str) -> None:
         self.users_table.update_item(
             Key={"email": email.lower()},
@@ -74,6 +88,8 @@ class DynamoDBRepository:
             ConditionExpression="reset_token_hash = :token AND reset_expires_at >= :now",
             ExpressionAttributeValues={":password": new_hash, ":token": token_hash, ":now": now_iso},
         )
+
+        self._save_local_account(email)
 
     def list_users(self, limit: int = 500) -> List[Dict[str, Any]]:
         resp = self.users_table.scan(Limit=limit)
