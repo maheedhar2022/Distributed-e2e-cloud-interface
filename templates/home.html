@@ -1,11 +1,51 @@
-{% extends "base.html" %}
-{% block title %}Home{% endblock %}
-{% block assets %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
-{% block content %}
-<section class="intro">
-  <strong class="accent">Edge monitoring</strong>
-  <h1>Track events from device to cloud.</h1>
-  <p>Check delivery times, spot missing sequences and inspect the history of each event.</p>
-  <a class="primary" href="/dashboard">{{ 'Open dashboard' if session.get('admin_authenticated') else 'Sign in to dashboard' }} &rarr;</a>
-</section>
-{% endblock %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f8f7fc" />
+  <title>APEX EventHub — Edge Operations</title>
+  <link rel="stylesheet" href="/static/css/dashboard.css" />
+  <link rel="stylesheet" href="/static/css/auth.css" />
+</head>
+<body class="auth-page">
+  <header class="auth-nav">
+    <a class="brand-lockup" href="/" aria-label="APEX EventHub home"><span class="brand-mark">A</span><span>APEX <b>EventHub</b></span></a>
+    <div class="auth-nav-actions"><nav class="public-links"><a href="/about">About</a><a href="/features">Features</a><a href="/how-it-works">How it works</a><a href="/contact">Support</a></nav><span class="env-chip">{{ app_env }} environment</span><a class="button-quiet" href="/login">Sign in</a><a class="button-primary" href="/register">Create account</a></div>
+  </header>
+
+  <main class="home-main">
+    <section class="hero-section">
+      <div class="hero-copy">
+        <div class="eyebrow"><span></span> A CLEAR VIEW OF YOUR DEVICES</div>
+        <h1>Know what your devices<br /><em>are sending.</em></h1>
+        <p class="hero-lede">Connect devices, send test updates, and see what worked. EventHub keeps a simple record when messages arrive late, more than once, or with missing information.</p>
+        <div class="hero-actions">
+          <a class="button-primary" href="/register">Get started <span aria-hidden="true">→</span></a>
+          <a class="button-quiet" href="#capabilities">How it helps</a>
+        </div>
+        <div class="hero-proof"><span class="proof-icon">✓</span><span>Checks each update</span><i></i><span class="proof-icon">↺</span><span>Spots repeats</span><i></i><span class="proof-icon">◷</span><span>Keeps working offline</span></div>
+      </div>
+      <div class="hero-visual" aria-label="EventHub event pipeline illustration">
+        <div class="visual-orbit orbit-one"></div><div class="visual-orbit orbit-two"></div>
+        <div class="flow-card edge-card"><span class="flow-icon edge-icon">⌁</span><div><b>Your devices</b><small>Send updates</small></div><span class="flow-status">LIVE</span></div>
+        <div class="flow-line line-a"></div><div class="flow-line line-b"></div><div class="flow-line line-c"></div>
+        <div class="hub-core"><div class="hub-core-inner"><span>A</span></div><b>APEX</b><small>EVENT HUB</small></div>
+        <div class="flow-card queue-card"><span class="flow-icon queue-icon">≋</span><div><b>Message inbox</b><small>Waits for the service</small></div><span class="flow-status">READY</span></div>
+        <div class="flow-card cloud-card"><span class="flow-icon cloud-icon">▤</span><div><b>Event history</b><small>See each result</small></div><span class="flow-status">READY</span></div>
+        <div class="visual-caption"><span class="caption-dot"></span> updates are being checked</div>
+      </div>
+    </section>
+
+    <section id="capabilities" class="capabilities-section">
+      <div class="section-heading"><div><span class="eyebrow">MADE FOR UNRELIABLE CONNECTIONS</span><h2>See what happened to every update.</h2></div><p>Check devices, send a test, and read the result in one place.</p></div>
+      <div class="capability-grid">
+        <article class="capability-card"><span class="capability-icon icon-violet">⌘</span><h3>Add your devices</h3><p>Give each device a name and a private key to send updates.</p><span class="card-index">01</span></article>
+        <article class="capability-card"><span class="capability-icon icon-mint">↺</span><h3>Send updates safely</h3><p>Bad messages are explained. Repeated or late messages are recorded clearly.</p><span class="card-index">02</span></article>
+        <article class="capability-card"><span class="capability-icon icon-blue">◷</span><h3>See the results</h3><p>Review what arrived, what was processed, and where a problem occurred.</p><span class="card-index">03</span></article>
+      </div>
+    </section>
+    <footer class="home-footer"><span>APEX EventHub</span><span>A simple home for device updates</span><a href="/login">Sign in →</a></footer>
+  </main>
+</body>
+</html>

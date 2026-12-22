@@ -1,0 +1,550 @@
+import json
+import hashlib
+import hmac
+import logging
+import secrets
+import smtplib
+from datetime import datetime, timezone
+from email.message import EmailMessage
+from typing import Any, Dict
+
+from botocore.exceptions import ClientError
+from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
+from boto3.dynamodb.conditions import Attr
+
+from app.auth.accounts import (
+    new_user,
+    password_hash,
+    public_user,
+    reset_expiry,
+    send_reset_email,
+    token_digest,
+    validate_email,
+    validate_password,
+    verify_password,
+)
+from app.schemas.events import EventEnvelope
+
+logger = logging.getLogger(__name__)
+account_bp = Blueprint("accounts", __name__)
+
+
+def _ctx() -> Dict[str, Any]:
+    return current_app.extensions["apex"]
+
+
+def _repo():
+    return _ctx()["repo"]
+
+
+def _current_user():
+    email = session.get("user_email")
+    user_id = session.get("user_id")
+    if not email or not user_id:
+        return None
+    user = _repo().get_user(email)
+    return user if user and user.get("status") == "active" and user.get("user_id") == user_id else None
+
+
+def _error(message: str, status: int = 400):
+    return jsonify({"error": "Bad Request" if status < 500 else "Server Error", "message": message}), status
+
+
+@account_bp.route("/api/v1/auth/register", methods=["POST"])
+def api_register():
+    body = request.get_json(silent=True) or {}
+    try:
+        user = new_user(str(body.get("name", "")), str(body.get("email", "")), str(body.get("password", "")))
+        _repo().create_user(user)
+    except ValueError as exc:
+        return _error(str(exc))
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return _error("An account with that email already exists.", 409)
+        raise
+    _repo().record_audit_log("ACCOUNT", "REGISTERED", "User account created", details={"user_id": user["user_id"]})
+    return jsonify({"user": public_user(user)}), 201
+
+
+@account_bp.route("/api/v1/auth/login", methods=["POST"])
+def api_login():
+    body = request.get_json(silent=True) or {}
+    try:
+        email = validate_email(str(body.get("email", "")))
+    except ValueError:
+        email = ""
+    user = _repo().get_user(email) if email else None
+    if not user or user.get("status") != "active" or not verify_password(user.get("password_hash", ""), str(body.get("password", ""))):
+        return jsonify({"error": "Unauthorized", "message": "Email or password was not accepted."}), 401
+    session.clear()
+    session.update(user_id=user["user_id"], user_role=user.get("role", "user"), user_email=user["email"])
+    session.permanent = True
+    _repo().record_audit_log("ACCOUNT", "LOGIN", "User signed in", details={"user_id": user["user_id"]})
+    return jsonify({"user": public_user(user)}), 200
+
+
+@account_bp.route("/api/v1/auth/logout", methods=["POST"])
+def api_logout():
+    user_id = session.get("user_id")
+    if user_id:
+        _repo().record_audit_log("ACCOUNT", "LOGOUT", "User signed out", details={"user_id": user_id})
+    session.clear()
+    return jsonify({"status": "signed_out"})
+
+
+@account_bp.route("/api/v1/auth/me", methods=["GET"])
+def api_me():
+    user = _current_user()
+    return (jsonify({"user": public_user(user)}), 200) if user else (jsonify({"error": "Unauthorized"}), 401)
+
+
+@account_bp.route("/api/v1/auth/forgot-password", methods=["POST"])
+def forgot_password_api():
+    body = request.get_json(silent=True) or {}
+    try:
+        email = validate_email(str(body.get("email", "")))
+    except ValueError:
+        email = ""
+    user = _repo().get_user(email) if email else None
+    sent = False
+    if user and user.get("status") == "active":
+        token = secrets.token_urlsafe(32)
+        repo = _repo()
+        repo.update_user(email, reset_token_hash=token_digest(token), reset_expires_at=reset_expiry())
+        reset_url = url_for("accounts.reset_password_page", token=token, _external=True)
+        settings = _ctx()["settings"]
+        try:
+            sent = send_reset_email(settings, email, reset_url)
+        except Exception:
+            logger.exception("Password reset email could not be sent")
+        if not sent:
+            repo.update_user(email, reset_token_hash="", reset_expires_at="")
+    return jsonify({"message": "If the account exists and email delivery is configured, password reset instructions will arrive shortly."})
+
+
+def _consume_reset_token(token: str, password: str):
+    try:
+        new_password = validate_password(password)
+    except ValueError as exc:
+        return str(exc), 400
+    candidates = _repo().users_table.scan(FilterExpression=Attr("reset_token_hash").eq(token_digest(token)), Limit=1).get("Items", []) if token else []
+    if not candidates:
+        return "This reset link is invalid or expired.", 400
+    user = candidates[0]
+    try:
+        expiry = datetime.fromisoformat(user.get("reset_expires_at", ""))
+    except ValueError:
+        expiry = datetime.fromtimestamp(0, tz=timezone.utc)
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    if expiry < datetime.now(timezone.utc):
+        return "This reset link is invalid or expired.", 400
+    repo = _repo()
+    try:
+        repo.consume_password_reset(user["email"], token_digest(token), password_hash(new_password), datetime.now(timezone.utc).isoformat())
+    except ClientError:
+        return "This reset link is invalid or expired.", 400
+    repo.record_audit_log("ACCOUNT", "PASSWORD_RESET", "Password reset completed", details={"user_id": user["user_id"]})
+    return None, 200
+
+
+@account_bp.route("/api/v1/auth/reset-password", methods=["POST"])
+def reset_password_api():
+    body = request.get_json(silent=True) or {}
+    error, status = _consume_reset_token(str(body.get("token", "")), str(body.get("password", "")))
+    if error:
+        return jsonify({"error": "Bad Request", "message": error}), status
+    return jsonify({"status": "password_updated"})
+
+
+@account_bp.route("/reset-password", methods=["GET"])
+def reset_password_page():
+    return render_template("reset_password.html", token=request.args.get("token", ""))
+
+
+@account_bp.route("/api/v1/portal/profile", methods=["GET", "PATCH"])
+def profile_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    if request.method == "GET":
+        return jsonify({"user": public_user(user)})
+    body = request.get_json(silent=True) or {}
+    name = " ".join(str(body.get("name", "")).strip().split())
+    if not 2 <= len(name) <= 80:
+        return _error("Name must be between 2 and 80 characters.")
+    _repo().update_user(user["email"], name=name)
+    _repo().record_audit_log("ACCOUNT", "PROFILE_UPDATED", "Profile updated", details={"user_id": user["user_id"]})
+    return jsonify({"user": {**public_user(user), "name": name}})
+
+
+@account_bp.route("/api/v1/portal/password", methods=["POST"])
+def change_password_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    if not verify_password(user.get("password_hash", ""), str(body.get("current_password", ""))):
+        return jsonify({"error": "Unauthorized", "message": "Current password was not accepted."}), 401
+    try:
+        new_password = validate_password(str(body.get("new_password", "")))
+    except ValueError as exc:
+        return _error(str(exc))
+    _repo().update_user(user["email"], password_hash=password_hash(new_password))
+    _repo().record_audit_log("ACCOUNT", "PASSWORD_CHANGED", "Password changed", details={"user_id": user["user_id"]})
+    return jsonify({"status": "password_updated"})
+
+
+@account_bp.route("/api/v1/portal/activity", methods=["GET"])
+def account_activity_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    items = _repo().list_user_activity(user["user_id"], limit=100)
+    return jsonify({"items": items})
+
+
+@account_bp.route("/api/v1/portal/devices", methods=["GET", "POST"])
+def portal_devices_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    repo = _repo()
+    if request.method == "GET":
+        return jsonify({"items": repo.list_devices(owner_id=user["user_id"])})
+    body = request.get_json(silent=True) or {}
+    name = " ".join(str(body.get("name", "")).strip().split())
+    if not 2 <= len(name) <= 80:
+        return _error("Device name must be between 2 and 80 characters.")
+    device_id = f"dev-{secrets.token_urlsafe(12).replace('-', '').replace('_', '')}"
+    device_api_key = secrets.token_urlsafe(32)
+    device = {"device_id": device_id, "owner_user_id": user["user_id"], "device_name": name, "device_api_key_hash": hashlib.sha256(device_api_key.encode("utf-8")).hexdigest(), "status": "active", "last_sequence": 0, "missing_sequences": [], "registered_at": datetime.now(timezone.utc).isoformat()}
+    repo.device_table.put_item(Item=device, ConditionExpression="attribute_not_exists(device_id)")
+    repo.record_audit_log("DEVICE", "REGISTERED", "Device registered", device_id=device_id, details={"user_id": user["user_id"]})
+    safe_device = {key: value for key, value in device.items() if key != "device_api_key_hash"}
+    return jsonify({"device": safe_device, "device_api_key": device_api_key, "api_key_notice": "Copy this key now. It will not be shown again."}), 201
+
+
+@account_bp.route("/api/v1/portal/devices/<device_id>", methods=["PATCH"])
+def update_portal_device_api(device_id: str):
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    repo = _repo()
+    device = repo.get_device(device_id)
+    if not device or device.get("owner_user_id") != user["user_id"]:
+        return jsonify({"error": "Not Found"}), 404
+    body = request.get_json(silent=True) or {}
+    status = body.get("status")
+    if status not in {"active", "inactive"}:
+        return _error("status must be active or inactive.")
+    repo.device_table.update_item(Key={"device_id": device_id}, UpdateExpression="SET #s = :s", ConditionExpression="owner_user_id = :uid", ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":s": status, ":uid": user["user_id"]})
+    return jsonify({"device_id": device_id, "status": status})
+
+
+@account_bp.route("/api/v1/portal/devices/<device_id>/events", methods=["GET"])
+def device_history_api(device_id: str):
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    device = _repo().get_device(device_id)
+    if not device or device.get("owner_user_id") != user["user_id"]:
+        return jsonify({"error": "Not Found"}), 404
+    return jsonify({"items": _repo().list_events(limit=500, owner_id=user["user_id"], device_id=device_id)})
+
+
+@account_bp.route("/api/v1/portal/events", methods=["POST"])
+def portal_submit_event_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _error("Event body must be a JSON object.")
+    repo = _repo()
+    device_id = str(body.get("device_id", ""))
+    device = repo.get_device(device_id)
+    if not device or device.get("owner_user_id") != user["user_id"] or device.get("status") != "active":
+        return jsonify({"error": "Forbidden", "message": "Choose one of your active devices."}), 403
+    envelope = dict(body)
+    metadata = dict(envelope.get("metadata") or {})
+    metadata.update({"_owner_user_id": user["user_id"], "source": "web_simulated"})
+    envelope["metadata"] = metadata
+    try:
+        event = EventEnvelope.model_validate(envelope)
+    except Exception as exc:
+        return jsonify({"error": "Validation Error", "message": "Event payload failed schema validation.", "details": json.loads(exc.json(include_url=False)) if hasattr(exc, "json") else str(exc)}), 422
+    settings = _ctx()["settings"]
+    sqs = _ctx()["clients"].sqs
+    queue_url = sqs.get_queue_url(QueueName=settings.sqs_queue_name)["QueueUrl"]
+    message = event.model_dump(mode="json")
+    message["metadata"]["_ingested_at"] = datetime.now(timezone.utc).isoformat()
+    sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(message))
+    repo.record_audit_log("INGESTION", "USER_EVENT_SUBMITTED", "Simulated event accepted into async pipeline", event_id=event.event_id, device_id=device_id, details={"user_id": user["user_id"]})
+    return jsonify({"status": "accepted", "event_id": event.event_id, "device_id": device_id, "simulated": True}), 202
+
+
+@account_bp.route("/api/v1/portal/events", methods=["GET"])
+def portal_events_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    try:
+        page = max(1, min(10000, int(request.args.get("page", "1"))))
+        page_size = max(1, min(100, int(request.args.get("page_size", "25"))))
+    except ValueError:
+        return _error("page and page_size must be integers.")
+    device_id = request.args.get("device_id", "").strip() or None
+    status = request.args.get("status", "").strip().upper()
+    events = _repo().list_events(limit=500, owner_id=user["user_id"], device_id=device_id)
+    if status:
+        events = [item for item in events if (item.get("reconciliation_outcome") or item.get("status", "")).upper() == status]
+    start = (page - 1) * page_size
+    return jsonify({"items": events[start:start + page_size], "total": len(events), "page": page, "page_size": page_size})
+
+
+@account_bp.route("/api/v1/portal/events/simulate", methods=["POST"])
+def simulate_portal_event_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    scenario = body.get("scenario", "normal")
+    valid_scenarios = {"normal", "duplicates", "delayed", "out_of_order", "invalid"}
+    if scenario not in valid_scenarios:
+        return _error("scenario must be normal, duplicates, delayed, out_of_order, or invalid.")
+    repo = _repo()
+    device_id = str(body.get("device_id", ""))
+    device = repo.get_device(device_id)
+    if not device or device.get("owner_user_id") != user["user_id"] or device.get("status") != "active":
+        return jsonify({"error": "Forbidden", "message": "Choose one of your active devices."}), 403
+    last_sequence = int(device.get("last_sequence", 0))
+    sequence = max(1, last_sequence - 1) if scenario == "out_of_order" else last_sequence + 1
+    now = datetime.now(timezone.utc)
+    if scenario == "delayed":
+        from datetime import timedelta
+        now -= timedelta(minutes=5)
+    event_id = f"evt-web-{secrets.token_urlsafe(10)}"
+    payload: Dict[str, Any] = {"temperature_c": 21.5, "humidity_pct": 42.0, "battery_pct": 95.0, "status": "simulated"}
+    if scenario == "invalid":
+        payload = {"temperature_c": 9999}
+    envelope = {
+        "schema_version": "1.0",
+        "event_id": event_id,
+        "device_id": device_id,
+        "event_type": "telemetry",
+        "timestamp": now.isoformat(),
+        "sequence_number": sequence,
+        "payload": payload,
+        "metadata": {"source": "web_simulated", "_owner_user_id": user["user_id"]},
+    }
+    if scenario == "invalid":
+        rejection_id = f"rej-{secrets.token_urlsafe(12)}"
+        try:
+            EventEnvelope.model_validate(envelope)
+        except Exception as exc:
+            detail = json.loads(exc.json(include_url=False)) if hasattr(exc, "json") else str(exc)
+            _ctx()["s3"].archive_rejected_event(rejection_id, envelope, json.dumps(detail))
+            repo.record_audit_log("INGESTION", "REJECTED_MALFORMED", "Simulated invalid event rejected", event_id=event_id, device_id=device_id, details={"user_id": user["user_id"], "rejection_id": rejection_id})
+            repo.record_notification(user["user_id"], "event_rejected", f"Invalid simulated event {event_id} was rejected by schema validation.", event_id=event_id)
+            return jsonify({"error": "Validation Error", "message": "Event payload failed schema validation.", "rejection_id": rejection_id, "simulated": True}), 422
+    try:
+        event = EventEnvelope.model_validate(envelope)
+    except Exception as exc:
+        return _error("Event payload failed schema validation.", 422)
+    message = event.model_dump(mode="json")
+    message["metadata"]["_ingested_at"] = datetime.now(timezone.utc).isoformat()
+    settings = _ctx()["settings"]
+    sqs = _ctx()["clients"].sqs
+    queue_url = sqs.get_queue_url(QueueName=settings.sqs_queue_name)["QueueUrl"]
+    count = 2 if scenario == "duplicates" else 1
+    for _ in range(count):
+        sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(message))
+    repo.record_audit_log("INGESTION", "USER_EVENT_SIMULATED", f"{scenario} event sent to async pipeline", event_id=event_id, device_id=device_id, details={"user_id": user["user_id"], "scenario": scenario})
+    return jsonify({"status": "accepted", "event_id": event_id, "device_id": device_id, "scenario": scenario, "simulated": True, "messages_enqueued": count}), 202
+
+
+@account_bp.route("/api/v1/portal/notifications", methods=["GET"])
+def portal_notifications_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    return jsonify({"items": _repo().list_notifications(user["user_id"], limit=100)})
+
+
+@account_bp.route("/api/v1/admin/users", methods=["GET"])
+def admin_users_api():
+    if session.get("user_role") != "admin":
+        return jsonify({"error": "Forbidden"}), 403
+    users = [public_user(item) for item in _repo().list_users()]
+    return jsonify({"items": users})
+
+
+@account_bp.route("/api/v1/admin/users/<user_id>/status", methods=["PATCH"])
+def admin_user_status_api(user_id: str):
+    if session.get("user_role") != "admin":
+        return jsonify({"error": "Forbidden"}), 403
+    body = request.get_json(silent=True) or {}
+    status = body.get("status")
+    if status not in {"active", "disabled"}:
+        return _error("status must be active or disabled.")
+    user = _repo().get_user_by_id(user_id)
+    if not user:
+        return jsonify({"error": "Not Found"}), 404
+    if user_id == session.get("user_id") and status == "disabled":
+        return _error("You cannot disable your own active administrator account.", 403)
+    _repo().update_user(user["email"], status=status)
+    _repo().record_audit_log("ADMIN", "USER_STATUS_UPDATED", "User account status changed", details={"user_id": user_id, "status": status})
+    return jsonify({"user_id": user_id, "status": status})
+
+
+@account_bp.route("/register", methods=["GET", "POST"])
+def register_page():
+    if request.method == "GET":
+        return render_template("register.html", error=None)
+    if request.form.get("password", "") != request.form.get("confirm_password", ""):
+        return render_template("register.html", error="Passwords do not match."), 400
+    try:
+        user = new_user(request.form.get("name", ""), request.form.get("email", ""), request.form.get("password", ""))
+        _repo().create_user(user)
+    except ValueError as exc:
+        return render_template("register.html", error=str(exc)), 400
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return render_template("register.html", error="An account with that email already exists."), 409
+        raise
+    session.clear()
+    session.update(user_id=user["user_id"], user_role="user", user_email=user["email"])
+    session.permanent = True
+    _repo().record_audit_log("ACCOUNT", "REGISTERED", "User account created", details={"user_id": user["user_id"]})
+    return redirect(url_for("accounts.user_portal_page"))
+
+
+@account_bp.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password_page():
+    message = None
+    if request.method == "POST":
+        email = request.form.get("email", "")
+        try:
+            email = validate_email(email)
+        except ValueError:
+            email = ""
+        user = _repo().get_user(email) if email else None
+        if user:
+            token = secrets.token_urlsafe(32)
+            _repo().update_user(email, reset_token_hash=token_digest(token), reset_expires_at=reset_expiry())
+            try:
+                sent = send_reset_email(_ctx()["settings"], email, url_for("accounts.reset_password_page", token=token, _external=True))
+            except Exception:
+                logger.exception("Password reset email could not be sent")
+                sent = False
+            if not sent:
+                _repo().update_user(email, reset_token_hash="", reset_expires_at="")
+        message = "If the account exists and email delivery is configured, password reset instructions will arrive shortly."
+    return render_template("forgot_password.html", message=message)
+
+
+@account_bp.route("/reset-password", methods=["POST"])
+def reset_password_page_post():
+    error, status = _consume_reset_token(request.form.get("token", ""), request.form.get("password", ""))
+    if error:
+        return render_template("reset_password.html", token=request.form.get("token", ""), error=error), status
+    return redirect(url_for("accounts.login_page", reset="success"))
+
+
+@account_bp.route("/login", methods=["GET", "POST"])
+def login_page():
+    if session.get("user_id") == "admin-api-key" and session.get("user_role") == "admin":
+        return redirect(url_for("dashboard"))
+    if session.get("user_id"):
+        existing_user = _current_user()
+        if existing_user:
+            return redirect(url_for("dashboard" if existing_user.get("role") == "admin" else "accounts.user_portal_page"))
+        session.clear()
+    elif session.get("user_role") == "admin":
+        return redirect(url_for("dashboard"))
+    error = None
+    success = request.args.get("reset") == "success"
+    if request.method == "POST":
+        admin_key = request.form.get("admin_key", "")
+        if admin_key and hmac.compare_digest(admin_key, _ctx()["settings"].admin_api_key):
+            session.clear()
+            session.update(user_id="admin-api-key", user_role="admin", user_email="")
+            session.permanent = True
+            _repo().record_audit_log("ADMIN", "LOGIN", "Administrator signed in with configured admin key")
+            return redirect(url_for("dashboard"))
+        email = request.form.get("email", "")
+        password = request.form.get("password", "")
+        try:
+            email = validate_email(email)
+        except ValueError:
+            email = ""
+        user = _repo().get_user(email) if email else None
+        if user and user.get("status") == "active" and verify_password(user.get("password_hash", ""), password):
+            session.clear()
+            session.update(user_id=user["user_id"], user_role=user.get("role", "user"), user_email=user["email"])
+            session.permanent = True
+            _repo().record_audit_log("ACCOUNT", "LOGIN", "User signed in", details={"user_id": user["user_id"]})
+            return redirect(url_for("dashboard" if user.get("role") == "admin" else "accounts.user_portal_page"))
+        error = "Administrator key was not accepted." if admin_key else "Email or password was not accepted."
+    return render_template("login.html", error=error, reset_success=success)
+
+
+@account_bp.route("/logout", methods=["POST"])
+def logout_page():
+    user_id = session.get("user_id")
+    if user_id and user_id != "admin-api-key":
+        _repo().record_audit_log("ACCOUNT", "LOGOUT", "User signed out", details={"user_id": user_id})
+    session.clear()
+    return redirect(url_for("accounts.login_page"))
+
+
+@account_bp.route("/portal", methods=["GET"])
+def user_portal_page():
+    user = _current_user()
+    if not user:
+        return redirect(url_for("accounts.login_page", next="/portal"))
+    if user.get("role") == "admin":
+        return redirect(url_for("dashboard"))
+    return render_template("portal.html", user=public_user(user))
+
+
+@account_bp.route("/<page>", methods=["GET", "POST"])
+def public_info_page(page: str):
+    pages = {
+        "about": ("About EventHub", "APEX EventHub makes distributed edge telemetry easier to trust and operate.", ["The platform accepts versioned sensor events through an asynchronous API, validates each payload, and queues accepted events for background reconciliation.", "It preserves event history and processing attempts in DynamoDB, archives raw and rejected payloads in S3, and sends operational alerts through SNS."]),
+        "features": ("Features and architecture", "A schema-enforced path from remote producers to auditable cloud outcomes.", ["Producers submit versioned event envelopes. The API validates the contract and acknowledges only after an SQS enqueue.", "A background worker performs idempotent DynamoDB writes, protects device state from old sequences, detects gaps, archives payloads, and alerts on anomalies.", "Users manage their own devices and can simulate normal, duplicate, delayed, out-of-order, and malformed traffic from the portal."]),
+        "how-it-works": ("How it works", "Every accepted event moves through the same durable asynchronous processing path.", ["1. A registered device sends telemetry over HTTPS with its device API key, or a user creates a clearly marked demonstration event in the portal.", "2. The API validates the v1.0 event schema and sends valid payloads to SQS. Invalid payloads are rejected and audited.", "3. The worker reconciles duplicate and sequence behavior, writes outcomes to DynamoDB, archives event payloads to S3, and publishes relevant SNS alerts.", "4. The owner portal shows each user's devices, event history, and notifications. Administrators use a separate global operations dashboard."]),
+        "contact": ("Contact and support", "Send a support request to the APEX EventHub team.", ["Support messages are delivered only when SMTP_HOST and SUPPORT_EMAIL are configured. For local development, contact the project maintainer through your normal team channel."]),
+    }
+    if page not in pages:
+        return jsonify({"error": "Not Found"}), 404
+    if page == "contact" and request.method == "POST":
+        name = " ".join(request.form.get("name", "").split())
+        try:
+            email = validate_email(request.form.get("email", ""))
+        except ValueError:
+            email = ""
+        message_text = request.form.get("message", "").strip()
+        if not 2 <= len(name) <= 80 or not 1 <= len(message_text) <= 4000:
+            return render_template("info.html", title=pages[page][0], lead=pages[page][1], paragraphs=pages[page][2], sent=False, error="Enter your name and a message under 4000 characters."), 400
+        settings = _ctx()["settings"]
+        sent = False
+        if settings.smtp_host and settings.smtp_sender and settings.support_email:
+            email_message = EmailMessage()
+            email_message["Subject"] = "APEX EventHub support request"
+            email_message["From"] = settings.smtp_sender
+            email_message["To"] = settings.support_email
+            email_message["Reply-To"] = email
+            email_message.set_content(f"From: {name} <{email}>\n\n{message_text}")
+            try:
+                with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
+                    smtp.starttls()
+                    if settings.smtp_username:
+                        smtp.login(settings.smtp_username, settings.smtp_password or "")
+                    smtp.send_message(email_message)
+                sent = True
+            except Exception:
+                logger.exception("Support email could not be sent")
+        return render_template("info.html", title=pages[page][0], lead=pages[page][1], paragraphs=pages[page][2], sent=sent, error=None if sent else "Support email is not available right now. Please contact the project maintainer."), 200 if sent else 503
+    return render_template("info.html", title=pages[page][0], lead=pages[page][1], paragraphs=pages[page][2], sent=False, error=None)

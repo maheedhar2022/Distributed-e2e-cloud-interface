@@ -35,7 +35,7 @@ python run_worker.py
 # http://127.0.0.1:8000
 ```
 
-The home page is available at `http://127.0.0.1:8000/`. Select **Admin sign in** to open the dashboard login. The local starter key is the value of `ADMIN_API_KEY` in `.env` (default: `apex-admin-key-local`). Set a private `ADMIN_API_KEY` and `SECRET_KEY` before using a cloud deployment.
+The home page is available at `http://127.0.0.1:8000/`. Create a regular account at `/register`. Administrators can expand **Administrator sign in** on `/login` and enter the `ADMIN_API_KEY` from `.env` (default local value: `apex-admin-key-local`), or create an email/password administrator with `python -m infra.create_admin`. Set a private `ADMIN_API_KEY` and `SECRET_KEY` before using a cloud deployment.
 
 ## Documentation
 

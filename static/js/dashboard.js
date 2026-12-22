@@ -88,6 +88,27 @@ function eventRow(e) {
     e.processing_latency_ms, date(e.timestamp), date(e.processed_at)];
 }
 
+function userAction(user) {
+  const active = user.status === "active";
+  const button = element("button", active ? "Disable" : "Reactivate");
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await api("admin/users/" + encodeURIComponent(user.user_id) + "/status", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: active ? "disabled" : "active" })
+      });
+      await refresh(false);
+    } catch (error) {
+      $("error").textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return button;
+}
+
 const views = [
   {
     headers: ["Event ID", "Device", "Sequence", "Outcome", "Latency (ms)", "Created", "Processed"],
@@ -106,6 +127,11 @@ const views = [
   {
     path: "audit-logs?limit=30", headers: ["Time", "Category", "Action", "Message"], key: "audit_logs",
     row: a => [date(a.timestamp), a.category, a.action, a.message]
+  },
+  {
+    path: "admin/users", headers: ["Name", "Email", "Role", "Status", "Created", "Action"],
+    key: "items",
+    row: user => [user.name, user.email, user.role, user.status, user.created_at?.slice(0, 10), userAction(user)]
   }
 ];
 

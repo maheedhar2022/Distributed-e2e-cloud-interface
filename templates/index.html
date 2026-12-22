@@ -27,7 +27,7 @@
 {% endif %}
 <section class="card">
 <nav class="row" aria-label="Monitoring">
-{% for tab in ['Events','Devices','Alerts','Audit log'] %}
+{% for tab in ['Events','Devices','Alerts','Audit log','Users'] %}
 <button data-view="{{ loop.index0 }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ tab }}</button>
 {% endfor %}
 </nav>

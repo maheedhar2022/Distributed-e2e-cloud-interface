@@ -1,12 +1,14 @@
 import logging
+import hmac
 import time
 import uuid
-from flask import Flask, g, jsonify, redirect, request, session, url_for
+from datetime import timedelta
+from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
 
 from app.config import Settings, get_settings
 from app.logging_config import configure_logging
-from app.routes.api import api_bp
-from app.routes.web import valid_admin_key, web_bp
+from app.routes.api import SCENARIOS, api_bp
+from app.routes.accounts import account_bp
 from app.services.aws_clients import AWSClientBundle
 from app.services.ddb_service import DynamoDBRepository
 from app.services.s3_service import S3ArchiveService
@@ -30,6 +32,7 @@ def create_app(settings: Settings | None = None) -> Flask:
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_SECURE"] = not settings.is_local
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
 
     clients = AWSClientBundle(settings)
     app.extensions["apex"] = {
@@ -44,20 +47,36 @@ def create_app(settings: Settings | None = None) -> Flask:
     def _before_request():
         g.request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
         g.start_time = time.perf_counter()
-
-        admin_api_route = request.path.startswith("/api/v1/") and (
-            request.method in {"GET", "HEAD"} and request.path != "/api/v1/health"
-            or request.path == "/api/v1/simulate"
-        )
-        if request.path == "/dashboard" or admin_api_route:
-            if session.get("admin_authenticated"):
+        if session.get("user_id") and session.get("user_id") != "admin-api-key" and (request.path == "/dashboard" or request.path.startswith("/api/v1/")):
+            user = app.extensions["apex"]["repo"].get_user(session.get("user_email", ""))
+            if not user or user.get("status") != "active" or user.get("user_id") != session.get("user_id"):
+                session.clear()
+            else:
+                session["user_role"] = user.get("role", "user")
+        if request.path == "/dashboard":
+            if session.get("user_role") == "admin":
                 return None
             supplied_key = request.headers.get("X-Admin-API-Key", "")
-            if valid_admin_key(supplied_key):
+            if supplied_key and hmac.compare_digest(supplied_key, settings.admin_api_key):
                 return None
-            if request.path == "/dashboard":
-                return redirect(url_for("web.login"))
-            return jsonify({"error": "Unauthorized", "message": "Sign in to access dashboard data."}), 401
+            return redirect(url_for("accounts.login_page", next="/dashboard"))
+
+        if request.path.startswith("/api/v1/auth/") or request.path == "/api/v1/health" or (request.path == "/api/v1/events" and request.method == "POST"):
+            return None
+        if request.path.startswith("/api/v1/"):
+            if request.path.startswith("/api/v1/admin/"):
+                if session.get("user_role") == "admin":
+                    return None
+                supplied_key = request.headers.get("X-Admin-API-Key", "")
+                if supplied_key and hmac.compare_digest(supplied_key, settings.admin_api_key):
+                    return None
+                return jsonify({"error": "Forbidden", "message": "Administrator access is required."}), 403
+            if session.get("user_id"):
+                return None
+            supplied_key = request.headers.get("X-Admin-API-Key", "")
+            if supplied_key and hmac.compare_digest(supplied_key, settings.admin_api_key):
+                return None
+            return jsonify({"error": "Unauthorized", "message": "Sign in to access this endpoint."}), 401
 
     @app.after_request
     def _after_request(response):
@@ -91,6 +110,14 @@ def create_app(settings: Settings | None = None) -> Flask:
         return jsonify({"error": "Internal Server Error", "message": "An unexpected error occurred."}), 500
 
     app.register_blueprint(api_bp)
+    app.register_blueprint(account_bp)
 
-    app.register_blueprint(web_bp)
+    @app.route("/", methods=["GET"])
+    def home():
+        return render_template("home.html", app_env=settings.app_env)
+
+    @app.route("/dashboard", methods=["GET"])
+    def dashboard():
+        return render_template("index.html", app_env=settings.app_env, scenarios=SCENARIOS)
+
     return app

@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 
 from app.config import Settings
 from app.services.aws_clients import AWSClientBundle
+from boto3.dynamodb.conditions import Attr, Key
+from botocore.exceptions import ClientError
 
 
 def to_ddb(obj: Any) -> Any:
@@ -39,6 +41,66 @@ class DynamoDBRepository:
         self.attempts_table = clients.dynamodb.Table(settings.ddb_attempts_table)
         self.reconciliations_table = clients.dynamodb.Table(settings.ddb_reconciliations_table)
         self.audit_table = clients.dynamodb.Table(settings.ddb_audit_table)
+        self.users_table = clients.dynamodb.Table(settings.ddb_users_table)
+        self.notifications_table = clients.dynamodb.Table(settings.ddb_notifications_table)
+
+    def get_user(self, email: str) -> Optional[Dict[str, Any]]:
+        item = self.users_table.get_item(Key={"email": email.lower()}, ConsistentRead=True).get("Item")
+        return from_ddb(item) if item else None
+
+    def get_user_by_id(self, user_id: str) -> Optional[Dict[str, Any]]:
+        resp = self.users_table.scan(FilterExpression=Attr("user_id").eq(user_id), Limit=1)
+        items = resp.get("Items", [])
+        return from_ddb(items[0]) if items else None
+
+    def create_user(self, user: Dict[str, Any]) -> None:
+        self.users_table.put_item(Item=to_ddb(user), ConditionExpression="attribute_not_exists(email)")
+
+    def update_user(self, email: str, **fields: Any) -> None:
+        names = {f"#f{i}": key for i, key in enumerate(fields)}
+        values = {f":v{i}": to_ddb(value) for i, value in enumerate(fields.values())}
+        clauses = [f"#f{i} = :v{i}" for i in range(len(fields))]
+        self.users_table.update_item(
+            Key={"email": email.lower()},
+            UpdateExpression="SET " + ", ".join(clauses),
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
+        )
+
+    def consume_password_reset(self, email: str, token_hash: str, new_hash: str, now_iso: str) -> None:
+        self.users_table.update_item(
+            Key={"email": email.lower()},
+            UpdateExpression="SET password_hash = :password REMOVE reset_token_hash, reset_expires_at",
+            ConditionExpression="reset_token_hash = :token AND reset_expires_at >= :now",
+            ExpressionAttributeValues={":password": new_hash, ":token": token_hash, ":now": now_iso},
+        )
+
+    def list_users(self, limit: int = 500) -> List[Dict[str, Any]]:
+        resp = self.users_table.scan(Limit=limit)
+        items = [from_ddb(item) for item in resp.get("Items", [])]
+        return sorted(items, key=lambda item: item.get("created_at", ""), reverse=True)
+
+    def record_notification(self, user_id: str, category: str, message: str, event_id: Optional[str] = None) -> str:
+        notification_id = f"ntf-{uuid.uuid4()}"
+        self.notifications_table.put_item(Item=to_ddb({
+            "notification_id": notification_id,
+            "user_id": user_id,
+            "category": category,
+            "message": message,
+            "event_id": event_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "read": False,
+        }))
+        return notification_id
+
+    def list_notifications(self, user_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+        resp = self.notifications_table.query(
+            IndexName="OwnerNotificationsIndex",
+            KeyConditionExpression=Key("user_id").eq(user_id),
+            ScanIndexForward=False,
+            Limit=limit,
+        )
+        return [from_ddb(item) for item in resp.get("Items", [])]
 
     def record_audit_log(
         self,
@@ -57,6 +119,7 @@ class DynamoDBRepository:
                 "category": category,
                 "action": action,
                 "message": message,
+                "owner_user_id": (details or {}).get("user_id"),
                 "event_id": event_id,
                 "device_id": device_id,
                 "details": details or {},
@@ -65,13 +128,38 @@ class DynamoDBRepository:
         self.audit_table.put_item(Item=item)
         return audit_id
 
-    def get_event(self, event_id: str) -> Optional[Dict[str, Any]]:
+    def get_event(self, event_id: str, owner_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         resp = self.events_table.get_item(Key={"event_id": event_id})
         item = resp.get("Item")
-        return from_ddb(item) if item else None
+        if not item:
+            return None
+        item = from_ddb(item)
+        if owner_id and item.get("owner_user_id") != owner_id:
+            return None
+        return item
 
-    def list_events(self, limit: int = 100) -> List[Dict[str, Any]]:
-        resp = self.events_table.scan(Limit=limit)
+    def list_events(self, limit: int = 100, owner_id: Optional[str] = None, device_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        if owner_id:
+            args: Dict[str, Any] = {
+                "IndexName": "OwnerEventsIndex",
+                "KeyConditionExpression": Key("owner_user_id").eq(owner_id),
+                "ScanIndexForward": False,
+                "Limit": limit,
+            }
+            if device_id:
+                args["FilterExpression"] = Attr("device_id").eq(device_id)
+            resp = self.events_table.query(**args)
+            return [from_ddb(item) for item in resp.get("Items", [])]
+        filters = []
+        if device_id:
+            filters.append(Attr("device_id").eq(device_id))
+        filter_expression = filters[0] if filters else None
+        for expression in filters[1:]:
+            filter_expression = filter_expression & expression
+        scan_args: Dict[str, Any] = {"Limit": limit}
+        if filter_expression is not None:
+            scan_args["FilterExpression"] = filter_expression
+        resp = self.events_table.scan(**scan_args)
         items = [from_ddb(i) for i in resp.get("Items", [])]
         items.sort(key=lambda x: x.get("processed_at", x.get("timestamp", "")), reverse=True)
         return items
@@ -79,11 +167,29 @@ class DynamoDBRepository:
     def get_device(self, device_id: str) -> Optional[Dict[str, Any]]:
         resp = self.device_table.get_item(Key={"device_id": device_id})
         item = resp.get("Item")
+        if not item:
+            return None
+        result = from_ddb(item)
+        result.pop("device_api_key_hash", None)
+        return result
+
+    def get_device_for_edge_auth(self, device_id: str) -> Optional[Dict[str, Any]]:
+        resp = self.device_table.get_item(Key={"device_id": device_id})
+        item = resp.get("Item")
         return from_ddb(item) if item else None
 
-    def list_devices(self) -> List[Dict[str, Any]]:
-        resp = self.device_table.scan()
+    def list_devices(self, owner_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        if owner_id:
+            resp = self.device_table.query(
+                IndexName="OwnerDevicesIndex",
+                KeyConditionExpression=Key("owner_user_id").eq(owner_id),
+                Limit=500,
+            )
+        else:
+            resp = self.device_table.scan()
         items = [from_ddb(i) for i in resp.get("Items", [])]
+        for item in items:
+            item.pop("device_api_key_hash", None)
         items.sort(key=lambda x: x.get("device_id", ""))
         return items
 
@@ -111,3 +217,11 @@ class DynamoDBRepository:
         items = [from_ddb(i) for i in resp.get("Items", [])]
         items.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
         return items
+
+    def list_user_activity(self, user_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+        resp = self.audit_table.scan(
+            FilterExpression=Attr("details.user_id").eq(user_id),
+            Limit=limit,
+        )
+        items = [from_ddb(item) for item in resp.get("Items", [])]
+        return sorted(items, key=lambda item: item.get("timestamp", ""), reverse=True)

@@ -1,13 +1,45 @@
-{% extends "base.html" %}
-{% block title %}Sign in{% endblock %}
-{% block assets %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
-{% block content %}
-<form class="card login" method="post" action="/login">
-  <h1>Admin sign in</h1>
-  <label for="key">Administrator key</label>
-  <input id="key" name="admin_key" type="password" required autocomplete="current-password" autofocus>
-  {% if error %}<div role="alert">{{ error }}</div>{% endif %}
-  <button class="primary">Open dashboard &rarr;</button>
-  <a href="/">Back to home</a>
-</form>
-{% endblock %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f8f7fc" />
+  <title>Sign in — APEX EventHub</title>
+  <link rel="stylesheet" href="/static/css/dashboard.css" />
+  <link rel="stylesheet" href="/static/css/auth.css" />
+</head>
+<body class="auth-page login-page">
+  <header class="auth-nav">
+    <a class="brand-lockup" href="/" aria-label="APEX EventHub home"><span class="brand-mark">A</span><span>APEX <b>EventHub</b></span></a>
+    <a class="button-quiet" href="/">← Back to home</a>
+  </header>
+  <main class="login-layout">
+    <section class="login-aside">
+      <div class="eyebrow"><span></span> SECURE WORKSPACE</div>
+      <h1>Your event operations,<br /><em>all in one view.</em></h1>
+      <p>Sign in to manage your devices and events. Administrator accounts open the global operations console.</p>
+      <div class="login-aside-art"><div class="art-ring ring-a"></div><div class="art-ring ring-b"></div><div class="art-center">A</div><span class="art-node node-a">✓</span><span class="art-node node-b">↺</span><span class="art-node node-c">◷</span></div>
+    </section>
+    <section class="login-card-wrap">
+      <form class="login-card" method="post" action="/login">
+        <div class="login-card-icon">↗</div>
+        <span class="eyebrow">WELCOME BACK</span>
+        <h2>Sign in to EventHub</h2>
+        <p class="login-intro">Use your account email and password.</p>
+        {% if error %}<div class="login-error" role="alert">{{ error }}</div>{% endif %}
+        {% if reset_success %}<div class="login-success" role="status">Your password was updated. Sign in with the new password.</div>{% endif %}
+        <label for="email">Email address</label>
+        <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required autofocus />
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required />
+        <a class="forgot-inline" href="/forgot-password">Forgot password?</a>
+        <button class="button-primary login-submit" type="submit">Continue <span aria-hidden="true">→</span></button>
+        <details class="admin-login"><summary>Administrator sign in</summary><label for="admin-key">Administrator key</label><input id="admin-key" name="admin_key" type="password" autocomplete="current-password" placeholder="Enter the configured admin key" /><button class="button-primary login-submit" type="submit">Open admin dashboard <span aria-hidden="true">→</span></button></details>
+        <p class="login-footnote"><span>▣</span> Your session uses a protected, HTTP-only cookie.</p>
+        <p class="login-register-prompt">New to EventHub? <a href="/register">Create an account</a></p>
+      </form>
+      <a class="login-home-link" href="/">← Return to the home page</a>
+    </section>
+  </main>
+</body>
+</html>

@@ -9,6 +9,28 @@ from app.services.aws_clients import AWSClientBundle
 logger = logging.getLogger(__name__)
 
 
+def ensure_table_indexes(clients: AWSClientBundle, table_name: str, attr_defs: list, indexes: list) -> None:
+    """Add missing secondary indexes to an existing table."""
+    if not indexes:
+        return
+    description = clients.dynamodb_client.describe_table(TableName=table_name)["Table"]
+    known = {index["IndexName"] for index in description.get("GlobalSecondaryIndexes", [])}
+    missing = [index for index in indexes if index["IndexName"] not in known]
+    if not missing:
+        return
+    new_attrs = []
+    for index in missing:
+        for key in index["KeySchema"]:
+            attr = next(item for item in attr_defs if item["AttributeName"] == key["AttributeName"])
+            if attr not in new_attrs:
+                new_attrs.append(attr)
+    clients.dynamodb_client.update_table(
+        TableName=table_name,
+        AttributeDefinitions=new_attrs,
+        GlobalSecondaryIndexUpdates=[{"Create": index} for index in missing],
+    )
+
+
 def ensure_sqs_queues(clients: AWSClientBundle, settings: Settings) -> Dict[str, str]:
     """Create DLQ and main queue with redrive policy, visibility timeout, and long polling."""
     dlq_resp = clients.sqs.create_queue(
@@ -48,30 +70,36 @@ def ensure_sqs_queues(clients: AWSClientBundle, settings: Settings) -> Dict[str,
 def ensure_dynamodb_tables(clients: AWSClientBundle, settings: Settings) -> None:
     """Idempotently create all DynamoDB tables."""
     table_specs = [
-        (settings.ddb_events_table, [{"AttributeName": "event_id", "KeyType": "HASH"}], [{"AttributeName": "event_id", "AttributeType": "S"}]),
-        (settings.ddb_device_state_table, [{"AttributeName": "device_id", "KeyType": "HASH"}], [{"AttributeName": "device_id", "AttributeType": "S"}]),
+        (settings.ddb_events_table, [{"AttributeName": "event_id", "KeyType": "HASH"}], [{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "owner_user_id", "AttributeType": "S"}, {"AttributeName": "ingested_at", "AttributeType": "S"}], [{"IndexName": "OwnerEventsIndex", "KeySchema": [{"AttributeName": "owner_user_id", "KeyType": "HASH"}, {"AttributeName": "ingested_at", "KeyType": "RANGE"}], "Projection": {"ProjectionType": "ALL"}}]),
+        (settings.ddb_device_state_table, [{"AttributeName": "device_id", "KeyType": "HASH"}], [{"AttributeName": "device_id", "AttributeType": "S"}, {"AttributeName": "owner_user_id", "AttributeType": "S"}], [{"IndexName": "OwnerDevicesIndex", "KeySchema": [{"AttributeName": "owner_user_id", "KeyType": "HASH"}, {"AttributeName": "device_id", "KeyType": "RANGE"}], "Projection": {"ProjectionType": "ALL"}}]),
         (
             settings.ddb_attempts_table,
             [{"AttributeName": "event_id", "KeyType": "HASH"}, {"AttributeName": "attempt_id", "KeyType": "RANGE"}],
             [{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "attempt_id", "AttributeType": "S"}],
+            [],
         ),
-        (settings.ddb_reconciliations_table, [{"AttributeName": "reconciliation_id", "KeyType": "HASH"}], [{"AttributeName": "reconciliation_id", "AttributeType": "S"}]),
-        (settings.ddb_audit_table, [{"AttributeName": "audit_id", "KeyType": "HASH"}], [{"AttributeName": "audit_id", "AttributeType": "S"}]),
+        (settings.ddb_reconciliations_table, [{"AttributeName": "reconciliation_id", "KeyType": "HASH"}], [{"AttributeName": "reconciliation_id", "AttributeType": "S"}], []),
+        (settings.ddb_audit_table, [{"AttributeName": "audit_id", "KeyType": "HASH"}], [{"AttributeName": "audit_id", "AttributeType": "S"}], []),
+        (settings.ddb_users_table, [{"AttributeName": "email", "KeyType": "HASH"}], [{"AttributeName": "email", "AttributeType": "S"}], []),
+        (settings.ddb_notifications_table, [{"AttributeName": "notification_id", "KeyType": "HASH"}], [{"AttributeName": "notification_id", "AttributeType": "S"}, {"AttributeName": "user_id", "AttributeType": "S"}, {"AttributeName": "created_at", "AttributeType": "S"}], [{"IndexName": "OwnerNotificationsIndex", "KeySchema": [{"AttributeName": "user_id", "KeyType": "HASH"}, {"AttributeName": "created_at", "KeyType": "RANGE"}], "Projection": {"ProjectionType": "ALL"}}]),
     ]
 
     existing = set(clients.dynamodb_client.list_tables().get("TableNames", []))
-    for table_name, key_schema, attr_defs in table_specs:
-        if table_name in existing:
-            continue
+    for table_name, key_schema, attr_defs, indexes in table_specs:
         try:
-            clients.dynamodb_client.create_table(
-                TableName=table_name,
-                KeySchema=key_schema,
-                AttributeDefinitions=attr_defs,
-                BillingMode="PAY_PER_REQUEST",
-            )
-            waiter = clients.dynamodb_client.get_waiter("table_exists")
-            waiter.wait(TableName=table_name)
+            if table_name not in existing:
+                create_args = dict(
+                    TableName=table_name,
+                    KeySchema=key_schema,
+                    AttributeDefinitions=attr_defs,
+                    BillingMode="PAY_PER_REQUEST",
+                )
+                if indexes:
+                    create_args["GlobalSecondaryIndexes"] = indexes
+                clients.dynamodb_client.create_table(**create_args)
+                clients.dynamodb_client.get_waiter("table_exists").wait(TableName=table_name)
+            elif indexes:
+                ensure_table_indexes(clients, table_name, attr_defs, indexes)
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ResourceInUseException":
                 raise
