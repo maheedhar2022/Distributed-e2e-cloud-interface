@@ -323,7 +323,7 @@ def simulate_portal_event_api():
     if not device or device.get("owner_user_id") != user["user_id"] or device.get("status") != "active":
         return jsonify({"error": "Forbidden", "message": "Choose one of your active devices."}), 403
     last_sequence = int(device.get("last_sequence", 0))
-    sequence = max(1, last_sequence - 1) if scenario == "out_of_order" else last_sequence + 1
+    sequence = last_sequence + (2 if scenario == "out_of_order" else 1)
     now = datetime.now(timezone.utc)
     if scenario == "delayed":
         from datetime import timedelta
@@ -361,9 +361,16 @@ def simulate_portal_event_api():
     settings = _ctx()["settings"]
     sqs = _ctx()["clients"].sqs
     queue_url = sqs.get_queue_url(QueueName=settings.sqs_queue_name)["QueueUrl"]
-    count = 2 if scenario == "duplicates" else 1
-    for _ in range(count):
-        sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(message))
+    messages = [message]
+    if scenario == "duplicates":
+        messages.append(message)
+    elif scenario == "out_of_order":
+        # Send the missing predecessor second, even for a newly registered device.
+        messages.append({**message, "event_id": f"evt-web-{secrets.token_urlsafe(10)}",
+                         "sequence_number": last_sequence + 1})
+    count = len(messages)
+    for delivery in messages:
+        sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(delivery))
     repo.record_audit_log("INGESTION", "USER_EVENT_SIMULATED", f"{scenario} event sent to async pipeline", event_id=event_id, device_id=device_id, details={"user_id": user["user_id"], "scenario": scenario})
     return jsonify({"status": "accepted", "event_id": event_id, "device_id": device_id, "scenario": scenario, "simulated": True, "messages_enqueued": count}), 202
 
