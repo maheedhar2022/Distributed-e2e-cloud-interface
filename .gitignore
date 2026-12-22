@@ -17,6 +17,7 @@ venv/
 *.key
 
 # Local Simulator & Runtime Artifacts
+.local/
 simulators/buffers/*.db
 simulators/buffers/*.jsonl
 logs/

@@ -165,3 +165,30 @@ def test_password_reset_token_is_hashed_single_use_and_password_is_replaced(aws_
     assert stored["password_hash"] != "NewStrongPassword123"
     assert "reset_token_hash" not in stored
     assert client.post("/api/v1/auth/login", json={"email": user["email"], "password": "NewStrongPassword123"}).status_code == 200
+
+
+def test_local_login_after_emulator_restart(aws_env, tmp_path):
+    from app.services.local_accounts import LocalAccounts
+
+    app = create_app(aws_env["settings"])
+    repo = app.extensions["apex"]["repo"]
+    path = tmp_path / "accounts.sqlite3"
+    repo.local_accounts = LocalAccounts(path)
+    email = "restart@example.test"
+    password = "ExamplePassword123"
+    response = app.test_client().post("/register", data={
+        "name": "Restart Test", "email": email,
+        "password": password, "confirm_password": password,
+    })
+    assert response.status_code == 302
+    original = repo.get_user(email)
+    repo.users_table.delete_item(Key={"email": email})
+    assert repo.get_user(email) is None
+
+    restarted = create_app(aws_env["settings"])
+    restored = restarted.extensions["apex"]["repo"]
+    LocalAccounts(path).restore(restored.users_table)
+    assert restored.get_user(email)["user_id"] == original["user_id"]
+    client = restarted.test_client()
+    assert b"not accepted" in _login(client, email, "wrong").data
+    assert _login(client, email.upper(), password).location.endswith("/portal")

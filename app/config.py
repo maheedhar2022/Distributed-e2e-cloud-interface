@@ -45,6 +45,7 @@ class Settings:
     ddb_attempts_table: str = os.getenv("DDB_ATTEMPTS_TABLE", "apex-processing-attempts")
     ddb_reconciliations_table: str = os.getenv("DDB_RECONCILIATIONS_TABLE", "apex-reconciliations")
     ddb_audit_table: str = os.getenv("DDB_AUDIT_TABLE", "apex-audit-logs")
+    local_accounts_db: Optional[str] = os.getenv("APEX_LOCAL_ACCOUNTS_DB")
     ddb_users_table: str = os.getenv("DDB_USERS_TABLE", "apex-users")
     ddb_notifications_table: str = os.getenv("DDB_NOTIFICATIONS_TABLE", "apex-notifications")
 

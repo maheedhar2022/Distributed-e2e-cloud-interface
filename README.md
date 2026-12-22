@@ -45,3 +45,7 @@ The home page is available at `http://127.0.0.1:8000/`. Create a regular account
 - [ENVIRONMENT_SETUP.md](ENVIRONMENT_SETUP.md)
 - [AWS_DEPLOYMENT_GUIDE.md](AWS_DEPLOYMENT_GUIDE.md)
 - [PROGRESS.md](PROGRESS.md)
+
+## Local accounts
+
+Starting with python run_local_stack.py saves local account records, including password hashes, in .local/accounts.sqlite3. Keep this private and outside version control. The API restores missing accounts when Moto starts. Devices, events and password reset links remain temporary. Cloud deployments continue to use DynamoDB alone.

@@ -466,8 +466,8 @@ def login_page():
     error = None
     success = request.args.get("reset") == "success"
     if request.method == "POST":
-        admin_key = request.form.get("admin_key", "")
-        if admin_key and hmac.compare_digest(admin_key, _ctx()["settings"].admin_api_key):
+        admin_key = request.form.get("admin_key", "") if "email" not in request.form and "password" not in request.form else ""
+        if admin_key and hmac.compare_digest(admin_key.encode(), _ctx()["settings"].admin_api_key.encode()):
             session.clear()
             session.update(user_id="admin-api-key", user_role="admin", user_email="")
             session.permanent = True
