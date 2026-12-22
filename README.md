@@ -57,3 +57,26 @@ Starting with python run_local_stack.py saves local account records, including p
 - Admin Overview polls queue and outcome counters alongside SQS, DynamoDB and S3 health checks. Counts are snapshots of different stages, not a single batch. Benchmark results display the saved report from benchmarks/results/benchmark_summary.json locally or benchmarks/locust_local_run.json in S3. A missing probe value means that run did not measure it.
 - Admin dead-letter inspection reads up to 10 visible messages. SQS receives increase receive counts. Replay revalidates the selected message, sends its original body to the processing queue, records an audit entry and then deletes the original. If a send or audit fails, wait for visibility to return and check the audit log before retrying. Delivery is at least once. Invalid messages remain in the DLQ.
 - For cloud use, scope the API role's SQS ReceiveMessage, DeleteMessage and ChangeMessageVisibility permissions to the DLQ, with GetQueueUrl for both queues and SendMessage on the main queue. Allow the report reader to get the benchmark object. Test with the emulator before granting cloud access.
+
+## Simulator and API quick reference
+
+Use Simulator in the signed-in portal. Select an active device, adjust temperature, humidity or battery, and check the live JSON preview. A 202 response means SQS accepted the submission. Use **Find in Events** to see the worker outcome after processing. The event list displays the most recent 100 stored updates. Duplicate deliveries share an ID. Out-of-order tests send two distinct IDs, with the higher sequence sent first. SQS may reorder them.
+
+| Method and path | Access | Behavior |
+| --- | --- | --- |
+| POST /api/v1/portal/events/simulate | Signed-in device owner | Generate normal, duplicates, delayed, out_of_order or invalid events |
+| POST /api/v1/portal/events | Signed-in device owner | Submit a complete v1 envelope, including a buffered browser event |
+| POST /api/v1/events | Edge device key in X-API-Key | Ingest a complete v1 envelope from an edge script |
+| POST /api/v1/simulate | Local admin | Run a batch with 1-10 devices and 1-25 base events per device |
+| GET /api/v1/simulate/buffer | Local admin | Return remaining server-side event count |
+| POST /api/v1/simulate/buffer | Local admin | Send {"action":"flush"} to retry up to 200 pending events |
+
+Example portal request using your own registered device ID and session cookie
+
+```json
+{"device_id":"dev-example","scenario":"delayed","delay_seconds":90,"payload":{"temperature_c":23.5,"humidity_pct":51,"battery_pct":83}}
+```
+
+The delayed scenario accepts 1-86400 seconds. A delay must exceed DELAY_THRESHOLD_SECONDS to receive the delayed flag. Invalid test data deliberately returns 422.
+
+Browser, admin and CLI buffers are separate. The admin outage demo buffers alternating messages in .local/admin-simulator.db. The CLI uses simulators/buffers/edge_buffer.db by default. Use `python simulators/edge_simulator.py --flush-only` to retry that buffer without generating additional traffic. A connection or authorization failure pauses replay and retains pending IDs. Schema rejections are counted and removed.

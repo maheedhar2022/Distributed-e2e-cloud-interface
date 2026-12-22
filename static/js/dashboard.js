@@ -9,7 +9,7 @@ let timer;
 
 function element(tag, text, className = "") {
   const node = document.createElement(tag);
-  node.textContent = text ?? "—";
+  node.textContent = text ?? "â€”";
   node.className = className;
   return node;
 }
@@ -31,7 +31,7 @@ function stats(data) {
   const s = data.summary;
   operations.update(data);
   document.querySelectorAll("[data-stat]").forEach(node => {
-    node.textContent = s[node.dataset.stat] ?? "—";
+    node.textContent = s[node.dataset.stat] ?? "â€”";
   });
   const metrics = {
     Processed: s.processed_in_order, Duplicates: s.duplicates, Malformed: s.malformed,
@@ -115,7 +115,7 @@ const views = [
     row: eventRow, key: "items"
   },
   {
-    path: "devices", headers: ["Device", "Sequence", "Temp (°C)", "Humidity (%)", "Battery (%)", "Missing", "Last active"],
+    path: "devices", headers: ["Device", "Sequence", "Temp (Â°C)", "Humidity (%)", "Battery (%)", "Missing", "Last active"],
     row: d => [d.device_id, d.last_sequence, d.latest_payload?.temperature_c,
       d.latest_payload?.humidity_pct, d.latest_payload?.battery_pct,
       d.missing_sequences?.join(", ") || "None", date(d.last_activity)], key: "items"
@@ -154,7 +154,7 @@ function renderTable(data) {
     row(item).forEach((value, index) => {
       const cell = document.createElement("td");
       if (headers[index] === "Message") cell.className = "message";
-      cell.append(value ?? "—");
+      cell.append(value ?? "â€”");
       tr.append(cell);
     });
     return tr;
@@ -167,7 +167,7 @@ function renderTable(data) {
   }
   if (view === 0) {
     const pages = Math.max(1, Math.ceil(data.total / data.page_size));
-    $("count").textContent = data.total + " events · Page " + page + " of " + pages;
+    $("count").textContent = data.total + " events Â· Page " + page + " of " + pages;
     $("prev").disabled = page <= 1;
     $("next").disabled = page >= pages;
   }
@@ -239,24 +239,41 @@ $("query").oninput = () => {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
 if ($("simulation")) {
-  $("simulation").onsubmit = async event => {
-    event.preventDefault();
-    const button = $("simulation").querySelector("button");
-    button.disabled = true;
-    $("result").textContent = "Sending events…";
+  const retry = $("sim-flush");
+  const run = $("sim-run");
+  function bufferCount(n) {
+    $("buffer-size").textContent = n + " pending";
+    retry.disabled = !n;
+  }
+  async function simulate(flush) {
+    run.disabled = retry.disabled = true;
+    $("result").textContent = flush ? "Retrying pending events..." : "Sending events...";
     try {
-      const { result } = await api("simulate", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scenario: $("scenario").value })
+      const response = await api(flush ? "simulate/buffer" : "simulate", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify(flush ? {action:"flush"} : {
+          scenario: $("scenario").value, devices: $("sim-devices").valueAsNumber,
+          events_per_device: $("sim-events").valueAsNumber
+        })
       });
-      $("result").textContent = result.accepted + " accepted · " + result.rejected +
-        " rejected · " + result.buffered + " buffered · " + result.unauthorized + " unauthorized";
+      if (flush) {
+        bufferCount(response.remaining);
+        $("result").textContent = response.flushed + " replayed, " + response.rejected + " rejected";
+      } else {
+        const r = response.result;
+        bufferCount(r.buffered_in_db);
+        $("result").textContent = r.accepted + " accepted, " + r.rejected + " rejected, " +
+          r.buffered + " buffered, " + r.unauthorized + " unauthorized";
+      }
       setTimeout(() => refresh(), 1200);
     } catch (error) {
       $("result").textContent = error.message;
-    } finally {
-      button.disabled = false;
-    }
-  };
+      retry.disabled = false;
+    } finally { run.disabled = false; }
+  }
+  $("simulation").onsubmit = event => { event.preventDefault(); simulate(false); };
+  retry.onclick = () => simulate(true);
+  api("simulate/buffer").then(data => bufferCount(data.remaining))
+    .catch(error => { $("buffer-size").textContent = error.message; });
 }
 refresh();
