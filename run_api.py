@@ -7,6 +7,6 @@ if __name__ == "__main__":
     app = create_app(settings)
     repo = app.extensions["apex"]["repo"]
     if repo.local_accounts:
-        repo.local_accounts.restore(repo.users_table)
+        repo.local_accounts.restore(repo.users_table, repo.device_table)
     print(f"Starting APEX EventHub API on http://{settings.api_host}:{settings.api_port} ({settings.app_env} mode)")
     serve(app, host=settings.api_host, port=settings.api_port, threads=8)

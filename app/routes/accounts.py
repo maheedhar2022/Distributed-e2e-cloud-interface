@@ -224,6 +224,7 @@ def portal_devices_api():
     device_api_key = secrets.token_urlsafe(32)
     device = {"device_id": device_id, "owner_user_id": user["user_id"], "device_name": name, "device_api_key_hash": hashlib.sha256(device_api_key.encode("utf-8")).hexdigest(), "status": "active", "last_sequence": 0, "missing_sequences": [], "registered_at": datetime.now(timezone.utc).isoformat()}
     repo.device_table.put_item(Item=device, ConditionExpression="attribute_not_exists(device_id)")
+    repo.save_local_device(device_id)
     repo.record_audit_log("DEVICE", "REGISTERED", "Device registered", device_id=device_id, details={"user_id": user["user_id"]})
     safe_device = {key: value for key, value in device.items() if key != "device_api_key_hash"}
     return jsonify({"device": safe_device, "device_api_key": device_api_key, "api_key_notice": "Copy this key now. It will not be shown again."}), 201
@@ -243,6 +244,7 @@ def update_portal_device_api(device_id: str):
     if status not in {"active", "inactive"}:
         return _error("status must be active or inactive.")
     repo.device_table.update_item(Key={"device_id": device_id}, UpdateExpression="SET #s = :s", ConditionExpression="owner_user_id = :uid", ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":s": status, ":uid": user["user_id"]})
+    repo.save_local_device(device_id)
     return jsonify({"device_id": device_id, "status": status})
 
 
