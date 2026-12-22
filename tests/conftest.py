@@ -12,7 +12,7 @@ os.environ["AWS_SECRET_ACCESS_KEY"] = "mock-test-secret"
 
 @pytest.fixture
 def aws_env(monkeypatch):
-    """Spin up isolated in-memory Moto AWS services and initialize all APEX EventHub resources."""
+    """Spin up isolated in-memory Moto AWS services and initialize all RelayGrid resources."""
     monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
     with mock_aws():
         from app.config import Settings

@@ -1,16 +1,16 @@
-# APEX EventHub — Distributed Edge-to-Cloud Asynchronous Event Ingestion & Reconciliation Bus
+# RelayGrid — Distributed Edge-to-Cloud Asynchronous Event Ingestion & Reconciliation Bus
 
-**APEX EventHub** simulates geographically distributed IoT edge devices transmitting sensor telemetry to a centralized, fault-tolerant ingestion and reconciliation platform.
+**RelayGrid** simulates geographically distributed IoT edge devices transmitting sensor telemetry to a centralized, fault-tolerant ingestion and reconciliation platform.
 
 ## Key Capabilities
 
 - **Versioned Event Contract (`v1.0`) — Dual Validation:** Strict JSON Schema Draft 2020-12 **and** Pydantic v2 validation with UTC timestamp normalization, payload size enforcement (`MAX_EVENT_PAYLOAD_BYTES` / `MAX_CONTENT_LENGTH`), and canonical failure classification (`INVALID_JSON`, `OVERSIZED_PAYLOAD`, `UNSUPPORTED_SCHEMA_VERSION`, `MISSING_FIELD`, `INVALID_TIMESTAMP`, `INVALID_TYPE`, `UNEXPECTED_FIELD`, `INVALID_VALUE_RANGE`).
 - **Duplicate Payload Handling & Idempotency:** Atomic DynamoDB conditional writes (`attribute_not_exists(event_id)`) guarantee exactly-once record creation even under concurrent retries. Tracks `duplicate_count`, `last_duplicate_at`, payload drift prevention (`payload_changed`), per-device duplicate counters, and full audit records (`DUPLICATE_DETECTED`).
 - **Delayed & Out-of-Order Reconciliation:** Compares event timestamps against ingestion timestamps, classifies delivery against configurable delay threshold (`DELAY_THRESHOLD_SECONDS=30`) and reconciliation window (`RECONCILIATION_WINDOW_SECONDS=300`) as `ON_TIME`, `LATE_WITHIN_WINDOW`, or `EXPIRED_WINDOW` without losing valid data. Detects sequence gaps (`GAP_DETECTED`), prevents older events from overwriting newer device state, tracks gap closures (`GAP_FILLED` / `SEQUENCE_GAP_FILLED`), and uses optimistic concurrency retries on device state updates.
-- **Malformed Payload Handling:** Safely rejects invalid JSON, missing fields, incorrect data types, invalid timestamps, unsupported schema versions, unexpected fields, invalid value ranges, and oversized payloads (HTTP `400`/`413`/`422`). Persists rejection metadata in DynamoDB (`apex-audit-logs`), archives rejected payloads to S3, and exposes `/api/v1/rejections`.
+- **Malformed Payload Handling:** Safely rejects invalid JSON, missing fields, incorrect data types, invalid timestamps, unsupported schema versions, unexpected fields, invalid value ranges, and oversized payloads (HTTP `400`/`413`/`422`). Persists rejection metadata in DynamoDB (`relaygrid-audit-logs`), archives rejected payloads to S3, and exposes `/api/v1/rejections`.
 - **Edge Device Simulators:** Multi-device simulation with SQLite offline buffering, exponential backoff + jitter, concurrent duplicate bursts (`concurrent_duplicates`), configurable failure injection percentages (`--duplicate-rate`, `--delay-rate`, `--out-of-order-rate`, `--malformed-rate`), simultaneous failure simulation (`simultaneous`), 10 malformed variants (including raw broken JSON & oversized payloads), and network outage recovery.
 - **Asynchronous Ingestion API:** Flask REST API returning `HTTP 202 Accepted` only after durable SQS enqueue, with API-key auth (`X-API-Key`), request IDs, and structured JSON logging.
-- **APEX EventHub Dashboard:** Real-time monitoring UI with dedicated analytics panels for Duplicate Handling, Delayed & Out-of-Order Handling, and Malformed Payloads, a Rejections tab, device reconciliation status, failure-injection simulation controls, and event detail inspection.
+- **RelayGrid Dashboard:** Real-time monitoring UI with dedicated analytics panels for Duplicate Handling, Delayed & Out-of-Order Handling, and Malformed Payloads, a Rejections tab, device reconciliation status, failure-injection simulation controls, and event detail inspection.
 - **Cloud-Ready:** Environment-driven switch between local Moto Server emulation and real AWS (EC2 + IAM Role + CloudWatch).
 
 ## Quick Start (Local Python Mode)
@@ -43,7 +43,7 @@ Or launch the full local stack in one command:
 python run_local_stack.py
 ```
 
-The home page is available at `http://127.0.0.1:8000/`. Create a regular account at `/register`. Administrators can expand **Administrator sign in** on `/login` and enter the `ADMIN_API_KEY` from `.env` (default local value: `apex-admin-key-local`), or create an email/password administrator with `python -m infra.create_admin`. Set a private `ADMIN_API_KEY` and `SECRET_KEY` before using a cloud deployment.
+The home page is available at `http://127.0.0.1:8000/`. Create a regular account at `/register`. Administrators can expand **Administrator sign in** on `/login` and enter the `ADMIN_API_KEY` from `.env` (default local value: `relaygrid-admin-key-local`), or create an email/password administrator with `python -m infra.create_admin`. Set a private `ADMIN_API_KEY` and `SECRET_KEY` before using a cloud deployment.
 
 ## Edge Simulator Usage
 
@@ -117,8 +117,8 @@ Browser, admin and CLI buffers are separate. The admin outage demo buffers alter
 ## Connecting a registered device over the internet
 
 In the portal open Devices, register one device and keep its one-time key private.
-On the producer computer set APEX_API_URL to the HTTPS ingestion address displayed
-by the deployed portal, APEX_DEVICE_ID to the registered ID, and APEX_EDGE_API_KEY
+On the producer computer set RELAYGRID_API_URL to the HTTPS ingestion address displayed
+by the deployed portal, RELAYGRID_DEVICE_ID to the registered ID, and RELAYGRID_EDGE_API_KEY
 to its private key. Use environment variables in the producer process. Do not
 commit the key. A local server address only works on the same computer.
 
@@ -172,7 +172,7 @@ Starting with `python run_local_stack.py` saves local account records, including
 
 ## Contributors
 
-Thanks to everyone who has contributed to **APEX EventHub**:
+Thanks to everyone who has contributed to **RelayGrid**:
 
 | Contributor             | Role / GitHub                                                |
 | ----------------------- | ------------------------------------------------------------ |
@@ -206,7 +206,7 @@ Thanks to everyone who has contributed to **APEX EventHub**:
    variable into Flask instead. A device key cannot substitute for this key.
 3. Restart the API. Sign in as a portal user, register a dedicated active device,
    then open Weather and fetch a city such as Hyderabad,IN. Select the device and
-   click Send to EventHub to queue the observation.
+   click Send to RelayGrid to queue the observation.
 4. Check Events for the OpenWeather source. The observed time comes from the
    provider and can trigger delayed-event classification.
 

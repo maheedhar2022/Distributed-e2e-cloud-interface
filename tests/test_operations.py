@@ -16,7 +16,7 @@ def test_operations_access_and_report(aws_env):
 def test_dead_letter_replay(aws_env):
     app = create_app(aws_env["settings"])
     client = app.test_client()
-    ctx = app.extensions["apex"]
+    ctx = app.extensions["relaygrid"]
     settings = ctx["settings"]
     headers = {"X-Admin-API-Key": settings.admin_api_key}
     url = "/api/v1/admin/dead-letters"

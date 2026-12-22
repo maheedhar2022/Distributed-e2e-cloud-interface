@@ -1,4 +1,4 @@
-"""Strict JSON Schema validation and failure classification for APEX EventHub events."""
+"""Strict JSON Schema validation and failure classification for RelayGrid events."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ ISO_TZ_RE = re.compile(
 
 EVENT_ENVELOPE_JSON_SCHEMA: Dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "title": "APEX EventHub EventEnvelope v1.0",
+    "title": "RelayGrid EventEnvelope v1.0",
     "type": "object",
     "additionalProperties": False,
     "required": [

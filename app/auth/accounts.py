@@ -69,11 +69,11 @@ def send_reset_email(settings: Any, recipient: str, reset_url: str) -> bool:
     if not (settings.smtp_host and settings.smtp_sender):
         return False
     message = EmailMessage()
-    message["Subject"] = "Reset your APEX EventHub password"
+    message["Subject"] = "Reset your RelayGrid password"
     message["From"] = settings.smtp_sender
     message["To"] = recipient
     message.set_content(
-        "Use this one-time link to reset your APEX EventHub password. "
+        "Use this one-time link to reset your RelayGrid password. "
         "It expires in 30 minutes. If you did not request this, ignore this email.\n\n"
         + reset_url
     )

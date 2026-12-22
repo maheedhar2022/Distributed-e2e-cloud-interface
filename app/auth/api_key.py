@@ -10,7 +10,7 @@ def require_edge_api_key(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
         api_key = request.headers.get("X-API-Key", "").strip()
-        ctx = current_app.extensions["apex"]
+        ctx = current_app.extensions["relaygrid"]
         valid_keys = ctx["settings"].edge_api_keys
         payload = request.get_json(silent=True)
         raw_device_id = payload.get("device_id") if isinstance(payload, dict) else None

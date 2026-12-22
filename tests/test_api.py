@@ -42,7 +42,7 @@ def test_ingest_valid_event_returns_202_and_enqueues_sqs(aws_env):
     resp = client.post(
         "/api/v1/events",
         json=VALID_EVENT_EXAMPLE,
-        headers={"X-API-Key": "apex-edge-key-01"},
+        headers={"X-API-Key": "relaygrid-edge-key-01"},
     )
     assert resp.status_code == 202
     assert "X-Request-ID" in resp.headers
@@ -64,7 +64,7 @@ def test_ingest_malformed_event_returns_422_and_archives_to_s3(aws_env):
     resp = client.post(
         "/api/v1/events",
         json=bad_payload,
-        headers={"X-API-Key": "apex-edge-key-01"},
+        headers={"X-API-Key": "relaygrid-edge-key-01"},
     )
     assert resp.status_code == 422
     data = resp.get_json()
@@ -81,7 +81,7 @@ def test_ingest_malformed_event_returns_422_and_archives_to_s3(aws_env):
 def test_ingest_classifies_invalid_json_and_oversized_payloads(aws_env):
     app = create_app(aws_env["settings"])
     client = app.test_client()
-    headers = {"X-API-Key": "apex-edge-key-01", "Content-Type": "application/json"}
+    headers = {"X-API-Key": "relaygrid-edge-key-01", "Content-Type": "application/json"}
 
     # Broken JSON syntax
     r_json = client.post("/api/v1/events", data='{"event_id": "broken', headers=headers)
@@ -92,14 +92,14 @@ def test_ingest_classifies_invalid_json_and_oversized_payloads(aws_env):
     r_big = client.post(
         "/api/v1/events",
         json=build_oversized_event_example(size_bytes=70000),
-        headers={"X-API-Key": "apex-edge-key-01"},
+        headers={"X-API-Key": "relaygrid-edge-key-01"},
     )
     assert r_big.status_code == 413
     assert r_big.get_json()["failure_class"] == "OVERSIZED_PAYLOAD"
 
     # Missing required field
     missing = {k: v for k, v in VALID_EVENT_EXAMPLE.items() if k != "timestamp"}
-    r_missing = client.post("/api/v1/events", json=missing, headers={"X-API-Key": "apex-edge-key-01"})
+    r_missing = client.post("/api/v1/events", json=missing, headers={"X-API-Key": "relaygrid-edge-key-01"})
     assert r_missing.status_code == 422
     assert r_missing.get_json()["failure_class"] == "MISSING_FIELD"
 
@@ -126,7 +126,7 @@ def test_dashboard_and_stats_endpoints(aws_env):
     assert client.head("/api/v1/stats").status_code == 401
     assert client.post("/api/v1/simulate", json={}).status_code == 401
     admin = new_user("Test Admin", "test-admin@example.test", "StrongPassword123", role="admin")
-    app.extensions["apex"]["repo"].create_user(admin)
+    app.extensions["relaygrid"]["repo"].create_user(admin)
     assert client.post("/login", data={"email": admin["email"], "password": "StrongPassword123"}).status_code == 302
     dashboard = client.get("/dashboard")
     assert dashboard.status_code == 200
@@ -191,7 +191,7 @@ def test_registered_device_probe_does_not_enqueue(aws_env):
     client = app.test_client()
     assert client.get("/api/v1/portal/ping").status_code == 401
     user = new_user("Producer", "producer@example.test", "StrongPassword123")
-    app.extensions["apex"]["repo"].create_user(user)
+    app.extensions["relaygrid"]["repo"].create_user(user)
     client.post("/login", data={"email": user["email"], "password": "StrongPassword123"})
     assert client.get("/api/v1/portal/ping").json["status"] == "online"
     registration = client.post("/api/v1/portal/devices", json={"name": "Test sensor"}).json

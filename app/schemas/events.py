@@ -30,7 +30,7 @@ class SensorPayload(BaseModel):
 
 
 class EventEnvelope(BaseModel):
-    """Standardized versioned event contract (v1.0) for APEX EventHub."""
+    """Standardized versioned event contract (v1.0) for RelayGrid."""
 
     model_config = ConfigDict(extra="forbid")
 

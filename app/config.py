@@ -22,11 +22,11 @@ class Settings:
     edge_api_keys: List[str] = field(
         default_factory=lambda: [
             k.strip()
-            for k in os.getenv("EDGE_API_KEYS", "apex-edge-key-01,apex-edge-key-02").split(",")
+            for k in os.getenv("EDGE_API_KEYS", "relaygrid-edge-key-01,relaygrid-edge-key-02").split(",")
             if k.strip()
         ]
     )
-    admin_api_key: str = os.getenv("ADMIN_API_KEY", "apex-admin-key-local")
+    admin_api_key: str = os.getenv("ADMIN_API_KEY", "relaygrid-admin-key-local")
     admin_email: str = os.getenv("ADMIN_EMAIL", "")
 
     # AWS / Moto Configuration
@@ -36,20 +36,20 @@ class Settings:
     aws_endpoint_url: Optional[str] = os.getenv("AWS_ENDPOINT_URL") or None
 
     # Resource Names
-    sqs_queue_name: str = os.getenv("SQS_QUEUE_NAME", "apex-events-queue")
-    sqs_dlq_name: str = os.getenv("SQS_DLQ_NAME", "apex-events-dlq")
-    s3_bucket_name: str = os.getenv("S3_BUCKET_NAME", "apex-eventhub-archive")
-    sns_topic_name: str = os.getenv("SNS_TOPIC_NAME", "apex-eventhub-alerts")
-    sns_alert_queue_name: str = os.getenv("SNS_ALERT_QUEUE_NAME", "apex-alerts-inbox")
+    sqs_queue_name: str = os.getenv("SQS_QUEUE_NAME", "relaygrid-events-queue")
+    sqs_dlq_name: str = os.getenv("SQS_DLQ_NAME", "relaygrid-events-dlq")
+    s3_bucket_name: str = os.getenv("S3_BUCKET_NAME", "relaygrid-archive")
+    sns_topic_name: str = os.getenv("SNS_TOPIC_NAME", "relaygrid-alerts")
+    sns_alert_queue_name: str = os.getenv("SNS_ALERT_QUEUE_NAME", "relaygrid-alerts-inbox")
 
-    ddb_events_table: str = os.getenv("DDB_EVENTS_TABLE", "apex-events")
-    ddb_device_state_table: str = os.getenv("DDB_DEVICE_STATE_TABLE", "apex-device-state")
-    ddb_attempts_table: str = os.getenv("DDB_ATTEMPTS_TABLE", "apex-processing-attempts")
-    ddb_reconciliations_table: str = os.getenv("DDB_RECONCILIATIONS_TABLE", "apex-reconciliations")
-    ddb_audit_table: str = os.getenv("DDB_AUDIT_TABLE", "apex-audit-logs")
-    local_accounts_db: Optional[str] = os.getenv("APEX_LOCAL_ACCOUNTS_DB")
-    ddb_users_table: str = os.getenv("DDB_USERS_TABLE", "apex-users")
-    ddb_notifications_table: str = os.getenv("DDB_NOTIFICATIONS_TABLE", "apex-notifications")
+    ddb_events_table: str = os.getenv("DDB_EVENTS_TABLE", "relaygrid-events")
+    ddb_device_state_table: str = os.getenv("DDB_DEVICE_STATE_TABLE", "relaygrid-device-state")
+    ddb_attempts_table: str = os.getenv("DDB_ATTEMPTS_TABLE", "relaygrid-processing-attempts")
+    ddb_reconciliations_table: str = os.getenv("DDB_RECONCILIATIONS_TABLE", "relaygrid-reconciliations")
+    ddb_audit_table: str = os.getenv("DDB_AUDIT_TABLE", "relaygrid-audit-logs")
+    local_accounts_db: Optional[str] = os.getenv("RELAYGRID_LOCAL_ACCOUNTS_DB")
+    ddb_users_table: str = os.getenv("DDB_USERS_TABLE", "relaygrid-users")
+    ddb_notifications_table: str = os.getenv("DDB_NOTIFICATIONS_TABLE", "relaygrid-notifications")
 
     # Optional outbound email used by account recovery.
     smtp_host: Optional[str] = os.getenv("SMTP_HOST") or None
@@ -100,7 +100,7 @@ class Settings:
                 raise RuntimeError(
                     "SAFETY GUARD: Dummy credentials cannot be used when APP_ENV != local."
                 )
-            if self.secret_key == "local-dev-secret-change-in-production" or self.admin_api_key == "apex-admin-key-local":
+            if self.secret_key == "local-dev-secret-change-in-production" or self.admin_api_key == "relaygrid-admin-key-local":
                 raise RuntimeError(
                     "SAFETY GUARD: Cloud mode requires custom SECRET_KEY and ADMIN_API_KEY values."
                 )

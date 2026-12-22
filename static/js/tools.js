@@ -64,7 +64,7 @@ const Hub = (() => {
     }
     const link = node("a");
     link.href = URL.createObjectURL(new Blob([text], {type: format === "json" ? "application/json" : "text/csv;charset=utf-8"}));
-    link.download = "eventhub-" + name + "." + format;
+    link.download = "relaygrid-" + name + "." + format;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 2000);
   }

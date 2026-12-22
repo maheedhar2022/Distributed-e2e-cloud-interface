@@ -1,6 +1,6 @@
 (() => {
   const get = id => document.getElementById(id);
-  const key = "eventhub.offline." + document.body.dataset.owner;
+  const key = "relaygrid.offline." + document.body.dataset.owner;
   const form = get("event-sim-form");
   const reconnect = get("reconnect");
   const status = get("delivery");

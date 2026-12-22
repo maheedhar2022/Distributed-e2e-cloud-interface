@@ -100,7 +100,7 @@ class ReconciliationEngine:
             self._record_attempt(event.event_id, attempt_id, receive_count, "FAILED_CRASH_BEFORE_COMMIT", now_iso, latency_ms, owner_user_id)
             raise RuntimeError("Simulated worker crash before DynamoDB commit")
 
-        # 3. Conditional insert into apex-events (atomic idempotency gate)
+        # 3. Conditional insert into relaygrid-events (atomic idempotency gate)
         event_record = to_ddb(
             {
                 "event_id": event.event_id,

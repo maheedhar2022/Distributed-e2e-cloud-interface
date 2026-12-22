@@ -25,7 +25,7 @@ def weather():
         ch.isalpha() or ch in " .,-'" for ch in city
     ):
         return jsonify(message="Enter a city, optionally followed by a country code."), 400
-    ctx = current_app.extensions["apex"]
+    ctx = current_app.extensions["relaygrid"]
     repo = ctx["repo"]
     importing = request.path.endswith("/import")
     if importing:

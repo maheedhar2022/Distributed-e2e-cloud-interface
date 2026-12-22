@@ -19,7 +19,7 @@ async function api(path, options = {}) {
   } catch (error) {
     if (error.status) throw error;
     connection.textContent = navigator.onLine ? "Check API" : "Offline";
-    const message = signal.aborted ? "API timed out." : "Could not reach EventHub.";
+    const message = signal.aborted ? "API timed out." : "Could not reach RelayGrid.";
     throw new Error(read ? message : message + " Check the result before retrying.");
   }
 }
