@@ -151,6 +151,8 @@ or the state of every AWS service. No inbound network ports are opened by this c
 
 See [PROJECT_IMPROVEMENT_ROADMAP.md](PROJECT_IMPROVEMENT_ROADMAP.md) for prioritized recommendations covering authentication, device credentials, AWS architecture, failure recovery, benchmarking, and user experience.
 
+See [DEPLOYMENT_RUNBOOK.md](DEPLOYMENT_RUNBOOK.md) for the recommended EC2, HTTPS, IAM, SQS, DynamoDB, S3 and SNS deployment path and its readiness checklist.
+
 ## Testing & Benchmarks
 
 ```powershell
