@@ -114,6 +114,19 @@ def test_admin_key_sign_in_opens_dashboard_and_logout_clears_session(aws_env):
     assert client.get("/dashboard").status_code == 302
 
 
+def test_login_clears_stale_session_instead_of_redirecting_forever(aws_env):
+    app = create_app(aws_env["settings"])
+    client = app.test_client()
+    with client.session_transaction() as browser_session:
+        browser_session.update(user_id="removed-user", user_role="user", user_email="removed@example.test")
+
+    response = client.get("/login?next=/portal")
+    assert response.status_code == 200
+    assert b"Sign in to EventHub" in response.data
+    with client.session_transaction() as browser_session:
+        assert "user_id" not in browser_session
+
+
 def test_portal_simulation_uses_queue_and_audits_invalid_payload(aws_env):
     app = create_app(aws_env["settings"])
     repo = app.extensions["apex"]["repo"]

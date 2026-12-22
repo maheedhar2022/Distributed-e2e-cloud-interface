@@ -454,9 +454,14 @@ def reset_password_page_post():
 
 @account_bp.route("/login", methods=["GET", "POST"])
 def login_page():
+    if session.get("user_id") == "admin-api-key" and session.get("user_role") == "admin":
+        return redirect(url_for("dashboard"))
     if session.get("user_id"):
-        return redirect(url_for("dashboard" if session.get("user_role") == "admin" else "accounts.user_portal_page"))
-    if session.get("user_role") == "admin":
+        existing_user = _current_user()
+        if existing_user:
+            return redirect(url_for("dashboard" if existing_user.get("role") == "admin" else "accounts.user_portal_page"))
+        session.clear()
+    elif session.get("user_role") == "admin":
         return redirect(url_for("dashboard"))
     error = None
     success = request.args.get("reset") == "success"
