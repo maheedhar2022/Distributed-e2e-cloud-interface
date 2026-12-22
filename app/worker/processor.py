@@ -60,12 +60,16 @@ class SQSWorker:
             receive_count = int(msg.get("Attributes", {}).get("ApproximateReceiveCount", "1"))
             body_dict: Dict[str, Any] = {}
             try:
-                body_dict = json.loads(msg["Body"])
+                decoded = json.loads(msg["Body"])
+                if not isinstance(decoded, dict):
+                    raise ValueError("SQS event must be a JSON object")
+                body_dict = decoded
                 result = self.engine.process_event(body_dict, receive_count=receive_count)
                 # Delete ONLY after durable DynamoDB + S3 operations succeed
                 self.clients.sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=receipt)
                 processed += 1
-                owner_user_id = (body_dict.get("metadata") or {}).get("_owner_user_id")
+                metadata = body_dict.get("metadata")
+                owner_user_id = metadata.get("_owner_user_id") if isinstance(metadata, dict) else None
                 if owner_user_id and result.get("outcome") == "DUPLICATE":
                     self.repo.record_notification(
                         owner_user_id,
@@ -88,7 +92,8 @@ class SQSWorker:
                 event_id = body_dict.get("event_id", msg.get("MessageId", "unknown"))
                 logger.exception("Failed processing SQS message %s: %s", event_id, exc)
                 self.s3.archive_failed_event(event_id, body_dict or {"raw": msg["Body"]}, str(exc))
-                owner_user_id = (body_dict.get("metadata") or {}).get("_owner_user_id")
+                metadata = body_dict.get("metadata")
+                owner_user_id = metadata.get("_owner_user_id") if isinstance(metadata, dict) else None
                 if owner_user_id:
                     self.repo.record_notification(
                         owner_user_id,

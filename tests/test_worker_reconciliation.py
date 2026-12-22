@@ -35,7 +35,7 @@ def test_idempotent_duplicate_preserves_original_event(aws_env):
     res1 = engine.process_event(evt, receive_count=1)
     assert res1["outcome"] == "PROCESSED"
 
-    # Re-deliver with modified temperature in duplicate attempt — original must NOT be overwritten
+    # Re-deliver with modified temperature in duplicate attempt â€” original must NOT be overwritten
     dup_evt = {**evt, "payload": {**evt["payload"], "temperature_c": 99.9}}
     res2 = engine.process_event(dup_evt, receive_count=2)
     assert res2["outcome"] == "DUPLICATE"
@@ -145,3 +145,14 @@ def test_sqs_dlq_redrive_and_sns_alerting(aws_env):
     worker.poll_once()
     dlq_msgs = sqs.receive_message(QueueUrl=dlq_url, MaxNumberOfMessages=5).get("Messages", [])
     assert len(dlq_msgs) == 1
+
+
+def test_first_delivery_with_gap_tracks_late_arrivals(aws_env):
+    engine, repo, _, _ = _build_engine(aws_env)
+    device = "edge-initial-gap"
+    engine.process_event(_fresh_event(event_id="evt-first-004", device_id=device, sequence_number=4))
+    assert repo.get_device(device)["missing_sequences"] == [1, 2, 3]
+    engine.process_event(_fresh_event(event_id="evt-later-002", device_id=device, sequence_number=2))
+    state = repo.get_device(device)
+    assert state["last_sequence"] == 4
+    assert state["missing_sequences"] == [1, 3]

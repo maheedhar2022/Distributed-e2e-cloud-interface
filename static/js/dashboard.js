@@ -111,7 +111,7 @@ function userAction(user) {
 
 const views = [
   {
-    headers: ["Event ID", "Device", "Sequence", "Outcome", "Latency (ms)", "Created", "Processed"],
+    headers: ["Event ID", "Device", "Sequence", "Outcome", "Queue wait (ms)", "Created", "Processed"],
     row: eventRow, key: "items"
   },
   {
@@ -132,6 +132,14 @@ const views = [
     path: "admin/users", headers: ["Name", "Email", "Role", "Status", "Created", "Action"],
     key: "items",
     row: user => [user.name, user.email, user.role, user.status, user.created_at?.slice(0, 10), userAction(user)]
+  },
+  {
+    path: "reconciliations?limit=100",
+    headers: ["Event ID", "Device", "Sequence", "Outcome", "Flags", "Missing", "Reconciled (UTC)"],
+    key: "items",
+    row: r => [eventButton(r.event_id), r.device_id, r.sequence_number,
+      element("span", r.outcome.toLowerCase().replaceAll("_", " "), r.outcome === "PROCESSED" ? "tag good" : "tag warn"),
+      r.anomalies?.join(", ") || "None", r.missing_sequences?.join(", ") || "None", date(r.reconciled_at)]
   }
 ];
 
