@@ -49,7 +49,7 @@ class ReconciliationEngine:
         self.s3 = s3_service
         self.sns = sns_service
         self.settings = settings
-        self._idempotency_lock = threading.Lock()
+        self._idempotency_lock = threading.RLock()
 
     def _window_status(self, delay_seconds: float) -> tuple[bool, str]:
         is_delayed = delay_seconds > self.settings.delay_threshold_seconds
@@ -105,6 +105,7 @@ class ReconciliationEngine:
             raise RuntimeError("Simulated worker crash before DynamoDB commit")
 
         # 3. Conditional insert into relaygrid-events (atomic idempotency gate)
+        # Lock prevents Moto's in-memory DynamoDB backend from racing during copy.deepcopy().
         event_record = to_ddb(
             {
                 "event_id": event.event_id,
@@ -131,12 +132,46 @@ class ReconciliationEngine:
             }
         )
 
+        with self._idempotency_lock:
+            return self._commit_event(
+                event=event,
+                event_record=event_record,
+                attempt_id=attempt_id,
+                receive_count=receive_count,
+                now_iso=now_iso,
+                ingested_at=ingested_at,
+                latency_ms=latency_ms,
+                is_delayed=is_delayed,
+                delay_seconds=delay_seconds,
+                clock_skew_seconds=clock_skew_seconds,
+                window_status=window_status,
+                window_seconds=window_seconds,
+                owner_user_id=owner_user_id,
+                simulate_crash_after_commit=simulate_crash_after_commit,
+            )
+
+    def _commit_event(
+        self,
+        event: EventEnvelope,
+        event_record: Dict[str, Any],
+        attempt_id: str,
+        receive_count: int,
+        now_iso: str,
+        ingested_at: datetime,
+        latency_ms: float,
+        is_delayed: bool,
+        delay_seconds: float,
+        clock_skew_seconds: float,
+        window_status: str,
+        window_seconds: int,
+        owner_user_id: Optional[str],
+        simulate_crash_after_commit: bool,
+    ) -> Dict[str, Any]:
         try:
-            with self._idempotency_lock:
-                self.repo.events_table.put_item(
-                    Item=event_record,
-                    ConditionExpression="attribute_not_exists(event_id)",
-                )
+            self.repo.events_table.put_item(
+                Item=event_record,
+                ConditionExpression="attribute_not_exists(event_id)",
+            )
         except ClientError as exc:
             if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 return self._handle_duplicate(
