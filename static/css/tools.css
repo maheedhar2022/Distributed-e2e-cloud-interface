@@ -59,6 +59,18 @@ button.event-code{background:transparent;border:none;text-align:left;padding:5px
 .request-box pre{font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;background:#1c2031;color:#dff5f5;padding:14px;border-radius:10px}
 .simulator-explainer,.simulator-form{min-width:0}
 #delivery{font-weight:600}
+.dashboard-welcome{display:flex;justify-content:space-between;align-items:center;gap:20px}
+.dashboard-welcome p{margin:5px 0 0;color:#56647c;font-size:13px}
+.welcome-action{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#welcome-result{min-width:145px}
+.system-status{display:flex;flex-direction:column;gap:3px;border-left:5px solid #10a982}
+.system-status[data-state=good]{background:#effaf5}
+.system-status[data-state=warn]{background:#fff7eb;border-left-color:#dd8b17}
+.system-status[data-state=checking]{background:#f5f6fa;border-left-color:#8189a0}
+#system-status-title{font-size:16px}
+#system-status-detail{font-size:13px;color:#56647c}
+.help-tip{display:inline-grid;place-items:center;width:18px;height:18px;margin-left:3px;border:1px solid #aeb5c7;border-radius:50%;color:#475675;font-size:11px;font-weight:700;line-height:1;vertical-align:middle;cursor:help}
+.help-tip:focus-visible{outline:3px solid #8178ff;outline-offset:2px}
 
 .portal-topbar #connection{margin-left:auto}
 .portal-topbar #connection+.theme{margin-left:10px}
@@ -67,3 +79,4 @@ button.event-code{background:transparent;border:none;text-align:left;padding:5px
 .connection-guide{padding:16px;margin:16px 0;font-size:14px}
 .connection-guide summary{font-weight:600;cursor:pointer}
 .connection-guide code{display:block;padding:12px;background:#20213a;color:#eeeaff;border-radius:8px;overflow-wrap:anywhere}
+@media(max-width:680px){.dashboard-welcome{align-items:flex-start;flex-direction:column}.welcome-action{width:100%}}

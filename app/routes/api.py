@@ -151,6 +151,48 @@ def check_edge_connection():
                    schema_version="1.0", request_id=g.request_id)
 
 
+@api_bp.post("/admin/demo-event")
+@_admin_required
+def enqueue_dashboard_demo_event():
+    """Queue one clearly marked normal event for the dashboard's Try it action."""
+    ctx = _ctx()
+    settings = ctx["settings"]
+    now = datetime.now(timezone.utc)
+    body = {
+        "schema_version": "1.0",
+        "event_id": f"evt-dashboard-{uuid.uuid4()}",
+        "device_id": f"dashboard-demo-{uuid.uuid4().hex[:8]}",
+        "event_type": "telemetry",
+        "timestamp": now.isoformat().replace("+00:00", "Z"),
+        "sequence_number": 1,
+        "payload": {
+            "temperature_c": 22.5,
+            "humidity_pct": 54.0,
+            "pressure_hpa": 1012.8,
+            "battery_pct": 98.0,
+            "status": "OK",
+        },
+        "metadata": {"source": "dashboard_demo"},
+    }
+    event, failure = validate_event_payload(body, max_payload_bytes=settings.max_event_payload_bytes)
+    if failure or event is None:
+        logger.error("Built-in dashboard demo event failed validation", extra={"failure": failure})
+        return jsonify(error="Unavailable", message="Could not prepare the sample reading."), 500
+
+    envelope = event.model_dump(mode="json")
+    envelope["metadata"] = {
+        **(envelope.get("metadata") or {}),
+        "source": "dashboard_demo",
+        "_ingested_at": now.isoformat(),
+        "_request_id": getattr(g, "request_id", None),
+    }
+    queue_url = ctx["clients"].sqs.get_queue_url(QueueName=settings.sqs_queue_name)["QueueUrl"]
+    message = ctx["clients"].sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(envelope))
+    logger.info("Dashboard demo reading enqueued", extra={"event_id": event.event_id, "device_id": event.device_id})
+    return jsonify(status="accepted", event_id=event.event_id, device_id=event.device_id,
+                   message_id=message.get("MessageId")), 202
+
+
 @api_bp.route("/events", methods=["POST"])
 @require_edge_api_key
 def ingest_event():

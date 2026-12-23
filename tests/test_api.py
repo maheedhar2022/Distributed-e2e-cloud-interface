@@ -131,9 +131,11 @@ def test_dashboard_and_stats_endpoints(aws_env):
     dashboard = client.get("/dashboard")
     assert dashboard.status_code == 200
     assert b"Event activity" in dashboard.data
-    assert b"Duplicate Handling" in dashboard.data
-    assert b"Delayed &amp; Out-of-Order" in dashboard.data
-    assert b"Malformed Payloads" in dashboard.data
+    assert b"Repeated readings" in dashboard.data
+    assert b"Late or missing readings" in dashboard.data
+    assert b"Invalid readings" in dashboard.data
+    assert b"Welcome to your event dashboard" in dashboard.data
+    assert b"Everything is working" not in dashboard.data
     assert b"Rejections" in dashboard.data
     assert b"Users" in dashboard.data
     assert b"Run simulation" not in dashboard.data
@@ -208,3 +210,25 @@ def test_registered_device_probe_does_not_enqueue(aws_env):
     assert not aws_env["clients"].sqs.receive_message(QueueUrl=aws_env["queues"]["main_queue_url"]).get("Messages")
     client.patch("/api/v1/portal/devices/" + device_id, json={"status": "inactive"})
     assert producer.post(path, json=body, headers=headers).status_code == 401
+
+
+def test_dashboard_try_it_enqueues_one_normal_sample_for_admin_only(aws_env):
+    app = create_app(aws_env["settings"])
+    client = app.test_client()
+    denied = client.post("/api/v1/admin/demo-event")
+    assert denied.status_code == 403
+
+    admin = new_user("Dashboard Admin", "dashboard-admin@example.test", "StrongPassword123", role="admin")
+    app.extensions["relaygrid"]["repo"].create_user(admin)
+    signed_in = client.post("/login", data={"email": admin["email"], "password": "StrongPassword123"})
+    assert signed_in.status_code == 302
+
+    response = client.post("/api/v1/admin/demo-event")
+    assert response.status_code == 202
+    assert response.json["status"] == "accepted"
+    message = aws_env["clients"].sqs.receive_message(
+        QueueUrl=aws_env["queues"]["main_queue_url"], MaxNumberOfMessages=1
+    )["Messages"][0]
+    event = json.loads(message["Body"])
+    assert event["metadata"]["source"] == "dashboard_demo"
+    assert event["sequence_number"] == 1

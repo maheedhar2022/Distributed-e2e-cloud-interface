@@ -87,8 +87,8 @@ const operations = (() => {
   return {
     update(data) {
       const s = data.summary;
-      flow("pipeline", {"Received": s.total_received, "Malformed": s.malformed, "Queued": s.queue_backlog,
-        "Stored": s.unique_events_stored, "Duplicates": s.duplicates, "Dead letters": s.dlq_backlog});
+      flow("pipeline", {"Received": s.total_received, "Invalid": s.malformed, "Waiting": s.queue_backlog,
+        "Processed": s.unique_events_stored, "Repeated": s.duplicates, "Set aside": s.dlq_backlog});
     },
     health(checks) {
       byId("services").replaceChildren(...Object.entries({sqs:"SQS", dynamodb:"DynamoDB", s3:"S3"}).map(([key,label]) => {

@@ -6,6 +6,9 @@ let view = 0;
 let page = 1;
 let request;
 let timer;
+let serviceStatus = "checking";
+let serviceChecks = {};
+let latestSummary;
 
 function element(tag, text, className = "") {
   const node = document.createElement(tag);
@@ -34,6 +37,43 @@ function chipList(container, emptyText, items, badgeClass = "tag") {
   }
 }
 
+function updateSystemStatus() {
+  const banner = $("system-status");
+  if (!banner || !latestSummary) return;
+  const title = $("system-status-title");
+  const detail = $("system-status-detail");
+  const waiting = Number(latestSummary.queue_backlog || 0);
+  const missing = Number(latestSummary.open_sequence_gaps || 0);
+  const setAside = Number(latestSummary.dlq_backlog || 0);
+
+  if (serviceStatus === "checking") {
+    title.textContent = "Checking system status…";
+    detail.textContent = "Checking the API and recent processing results.";
+    banner.dataset.state = "checking";
+  } else if (serviceStatus !== "healthy") {
+    const failed = Object.entries(serviceChecks).filter(([, state]) => state !== "ok").map(([name]) => name);
+    title.textContent = "Some services need attention";
+    detail.textContent = failed.length ? "Could not reach: " + failed.join(", ") + "." : "The service health check did not finish.";
+    banner.dataset.state = "warn";
+  } else if (missing > 0) {
+    title.textContent = missing + (missing === 1 ? " reading needs attention" : " readings need attention");
+    const parts = [missing + (missing === 1 ? " missing reading number" : " missing reading numbers")];
+    if (setAside > 0) parts.push(setAside + (setAside === 1 ? " message" : " messages") + " set aside for review");
+    detail.textContent = parts.join(" · ") + ".";
+    banner.dataset.state = "warn";
+  } else if (setAside > 0) {
+    title.textContent = setAside + (setAside === 1 ? " message needs attention" : " messages need attention");
+    detail.textContent = "These messages failed several times and were set aside for review.";
+    banner.dataset.state = "warn";
+  } else {
+    title.textContent = "Everything is working";
+    detail.textContent = waiting > 0
+      ? waiting + (waiting === 1 ? " reading is waiting" : " readings are waiting") + " to be processed."
+      : "The API, queue, database and archive are responding.";
+    banner.dataset.state = "good";
+  }
+}
+
 async function api(path, options = {}) {
   const response = await fetch("/api/v1/" + path, options);
   if (response.status === 401) {
@@ -49,6 +89,8 @@ async function api(path, options = {}) {
 
 function stats(data) {
   const s = data.summary;
+  latestSummary = s;
+  updateSystemStatus();
   operations.update(data);
   document.querySelectorAll("[data-stat]").forEach(node => {
     node.textContent = s[node.dataset.stat] ?? "—";
@@ -65,7 +107,7 @@ function stats(data) {
   ]);
   chipList(
     $("dup-breakdown"),
-    "No duplicate deliveries detected.",
+    "No repeated readings detected.",
     (dup.by_device || []).slice(0, 4).map(d => [d.device_id, d.count]),
     "tag warn"
   );
@@ -73,20 +115,23 @@ function stats(data) {
   // 2. Delayed & Out-of-Order Handling card
   const delay = data.delay_and_ordering || {};
   const openGaps = delay.open_sequence_gaps ?? s.open_sequence_gaps ?? 0;
-  $("gap-status-tag").textContent = openGaps + " open gap" + (openGaps === 1 ? "" : "s");
+  $("gap-status-tag").textContent = openGaps > 0
+    ? openGaps + (openGaps === 1 ? " missing reading" : " missing readings")
+    : "No missing readings";
   $("gap-status-tag").className = openGaps > 0 ? "tag warn" : "tag good";
   kvList($("delay-stats"), [
-    ["Delayed", delay.delayed_events ?? s.delayed ?? 0],
-    ["Out of order", delay.out_of_order_events ?? s.out_of_order ?? 0],
-    ["Gaps filled", delay.gaps_filled ?? s.gaps_filled ?? 0],
-    ["Window", (delay.reconciliation_window_seconds ?? s.reconciliation_window_seconds ?? 300) + "s"],
-    ["Avg / max delay", (delay.avg_delay_seconds ?? 0) + "s / " + (delay.max_delay_seconds ?? 0) + "s"],
-    ["Outside window", delay.outside_window ?? s.outside_window ?? 0],
+    ["Arrived late", delay.delayed_events ?? s.delayed ?? 0],
+    ["Arrived before earlier readings", delay.out_of_order_events ?? s.out_of_order ?? 0],
+    ["Missing reading numbers", openGaps],
+    ["Missing numbers recovered", delay.gaps_filled ?? s.gaps_filled ?? 0],
+    ["Allowed late window", (delay.reconciliation_window_seconds ?? s.reconciliation_window_seconds ?? 300) + "s"],
+    ["Average / longest delay", (delay.avg_delay_seconds ?? 0) + "s / " + (delay.max_delay_seconds ?? 0) + "s"],
+    ["Beyond late window", delay.outside_window ?? s.outside_window ?? 0],
   ]);
   chipList(
     $("gap-breakdown"),
-    "No open sequence gaps.",
-    (delay.devices_with_gaps || []).slice(0, 3).map(d => [d.device_id, "missing [" + d.missing_sequences.slice(0, 4).join(",") + "]"]),
+    "No missing reading numbers.",
+    (delay.devices_with_gaps || []).slice(0, 3).map(d => [d.device_id, "missing readings: " + d.missing_sequences.slice(0, 4).join(", ")]),
     "tag warn"
   );
 
@@ -101,17 +146,17 @@ function stats(data) {
   ]);
   chipList(
     $("mal-breakdown"),
-    "No malformed payloads rejected.",
+    "No invalid readings were rejected.",
     Object.entries(mal.by_failure_class || {}).slice(0, 6),
     "tag bad"
   );
 
   const metrics = {
-    Processed: s.processed_in_order, Duplicates: s.duplicates, Malformed: s.malformed,
-    Delayed: s.delayed, "Out of order": s.out_of_order, Gaps: s.gaps_detected,
-    "Gaps filled": s.gaps_filled ?? 0, "Within window": s.within_window ?? 0,
-    "Outside window": s.outside_window ?? 0,
-    Failures: s.processing_failures, "Dead letters": s.dlq_backlog
+    Processed: s.processed_in_order, Repeated: s.duplicates, "Invalid readings": s.malformed,
+    "Arrived late": s.delayed, "Arrived before earlier readings": s.out_of_order, "Missing reading numbers": s.gaps_detected,
+    "Missing numbers recovered": s.gaps_filled ?? 0, "Within late window": s.within_window ?? 0,
+    "Beyond late window": s.outside_window ?? 0,
+    "Processing failures": s.processing_failures, "Messages set aside": s.dlq_backlog
   };
   for (const [key, value] of Object.entries(data.latency_ms)) {
     metrics[key.toUpperCase() + " latency"] = value + " ms";
@@ -331,11 +376,17 @@ async function refresh(full = true) {
   if (full) {
     jobs.push(load("stats", stats), load("health", data => {
       operations.health(data.checks);
-      $("health").textContent = data.status;
+      serviceStatus = data.status;
+      serviceChecks = data.checks || {};
+      updateSystemStatus();
+      $("health").textContent = data.status === "healthy" ? "All services online" : "Service issue";
       $("health").className = data.status === "healthy" ? "tag good" : "tag warn";
     }).catch(error => {
       if (!signal.aborted) {
         operations.health({});
+        serviceStatus = "unreachable";
+        serviceChecks = {};
+        updateSystemStatus();
         $("health").textContent = "Unreachable";
         $("health").className = "tag warn";
       }
@@ -420,4 +471,26 @@ if ($("simulation")) {
   api("simulate/buffer").then(data => bufferCount(data.remaining))
     .catch(error => { $("buffer-size").textContent = error.message; });
 }
+
+$("welcome-try").onclick = async () => {
+  const button = $("welcome-try");
+  const result = $("welcome-result");
+  if ($("simulation")) {
+    $("scenario").value = "normal";
+    $("simulation").requestSubmit();
+    return;
+  }
+  button.disabled = true;
+  result.textContent = "Sending a sample reading…";
+  try {
+    const response = await api("admin/demo-event", { method: "POST" });
+    result.textContent = "Sample reading queued. Check Events for its result.";
+    setTimeout(() => refresh(), 800);
+  } catch (error) {
+    result.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+
 refresh();

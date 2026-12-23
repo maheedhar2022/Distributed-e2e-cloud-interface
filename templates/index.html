@@ -6,12 +6,20 @@
   <small class="end" id="updated"></small><button class="tool theme">Dark mode</button><button id="refresh">Refresh</button>
 </div>
 <div id="error" role="alert"></div>
+<section class="card dashboard-welcome" aria-labelledby="welcome-title">
+  <div><h2 id="welcome-title">Welcome to your event dashboard</h2><p>See whether device readings arrived, were processed, or need a closer look.</p></div>
+  <div class="welcome-action"><button type="button" class="primary" id="welcome-try">Try a normal simulation</button><small id="welcome-result" role="status" aria-live="polite"></small></div>
+</section>
+<section id="system-status" class="card system-status" data-state="checking" role="status" aria-live="polite">
+  <strong id="system-status-title">Checking system status…</strong>
+  <span id="system-status-detail">Checking the API and recent processing results.</span>
+</section>
 <section class="card">
-  <div class="row"><h2>Live pipeline</h2><small>Recent outcomes and current queue depth</small></div>
+  <div class="row"><h2>How readings move through the system</h2><small>Recent results and readings waiting to be processed</small></div>
   <div class="flow" id="pipeline"></div><div id="services" class="tools"></div>
   <details id="performance"><summary>Benchmark results</summary><div id="bench"></div></details>
-  <details><summary>Dead-letter queue</summary>
-    <div class="tools"><button id="inspect">Inspect up to 10 messages</button><small>Inspection increments the receive count. Invalid events stay in the queue.</small></div>
+  <details><summary>Set-aside messages <span class="help-tip" title="Messages that failed several processing attempts and were set aside for review." aria-label="Help: messages that failed several processing attempts and were set aside for review." tabindex="0">?</span></summary>
+    <div class="tools"><button id="inspect">Review up to 10 messages</button><small>Reviewing a message counts as another receive attempt. Invalid messages stay set aside.</small></div>
     <div id="dead-status" role="status"></div><div id="dead"></div>
   </details>
 </section>
@@ -22,18 +30,18 @@
 </div>
 <div class="analytics-grid">
   <section class="card scenario-card">
-    <div class="row"><h2>Duplicate Handling</h2><span id="dup-rate-tag" class="tag">0%</span></div>
-    <dl class="kv" id="dup-stats"><div><dt>Duplicates</dt><dd>&mdash;</dd></div></dl>
+    <div class="row"><h2>Repeated readings <span class="help-tip" title="When the same event ID arrives more than once, the first copy is kept and later copies are recorded." aria-label="Help: when the same event ID arrives more than once, the first copy is kept and later copies are recorded." tabindex="0">?</span></h2><span id="dup-rate-tag" class="tag">0%</span></div>
+    <dl class="kv" id="dup-stats"><div><dt>Repeated messages</dt><dd>&mdash;</dd></div></dl>
     <div class="sublist" id="dup-breakdown"></div>
   </section>
   <section class="card scenario-card">
-    <div class="row"><h2>Delayed &amp; Out-of-Order</h2><span id="gap-status-tag" class="tag good">0 open gaps</span></div>
+    <div class="row"><h2>Late or missing readings <span class="help-tip" title="The service compares reading times and sequence numbers to find late readings or missing numbers." aria-label="Help: the service compares reading times and sequence numbers to find late readings or missing numbers." tabindex="0">?</span></h2><span id="gap-status-tag" class="tag good">No missing readings</span></div>
     <dl class="kv" id="delay-stats"><div><dt>Delayed</dt><dd>&mdash;</dd></div></dl>
     <div class="sublist" id="gap-breakdown"></div>
   </section>
   <section class="card scenario-card">
-    <div class="row"><h2>Malformed Payloads</h2><span id="mal-rate-tag" class="tag">0%</span></div>
-    <dl class="kv" id="mal-stats"><div><dt>Rejected</dt><dd>&mdash;</dd></div></dl>
+    <div class="row"><h2>Invalid readings <span class="help-tip" title="A reading that does not match the event format is rejected and its reason is recorded." aria-label="Help: a reading that does not match the event format is rejected and its reason is recorded." tabindex="0">?</span></h2><span id="mal-rate-tag" class="tag">0%</span></div>
+    <dl class="kv" id="mal-stats"><div><dt>Not accepted</dt><dd>&mdash;</dd></div></dl>
     <div class="sublist" id="mal-breakdown"></div>
   </section>
 </div>
@@ -47,7 +55,8 @@
 <form class="card" id="simulation">
   <div class="row">
     <label for="scenario">Local simulation</label>
-    <select id="scenario">{% for value in scenarios %}<option value="{{ value }}">{{ value|replace('_',' ')|capitalize }}</option>{% endfor %}</select>
+    {% set scenario_labels = {'mixed':'A mix of cases', 'simultaneous':'Several cases at once', 'normal':'Normal readings', 'duplicates':'Repeated readings', 'concurrent_duplicates':'Repeated readings together', 'malformed':'Invalid readings', 'delayed':'Late readings', 'out_of_order':'Arrives before earlier reading', 'network_outage':'Connection outage'} %}
+    <select id="scenario">{% for value in scenarios %}<option value="{{ value }}">{{ scenario_labels.get(value, value|replace('_',' ')|capitalize) }}</option>{% endfor %}</select>
     <label>Devices <input type="number" id="sim-devices" min="1" max="10" value="3" required></label>
     <label>Events per device <input type="number" id="sim-events" min="1" max="25" value="5" required></label>
     <button class="primary" id="sim-run">Run simulation</button>
@@ -56,13 +65,13 @@
     <small role="status" id="result"></small>
   </div>
   <details class="sim-options">
-    <summary>Failure injection &amp; concurrency options</summary>
+    <summary>Advanced test options</summary>
     <div class="sim-grid">
       <label>Workers <input type="number" id="sim-workers" min="1" max="8" value="1"></label>
-      <label>Duplicate % <input type="number" id="sim-dup-rate" min="0" max="100" value="0"></label>
+      <label>Repeated readings (%) <span class="help-tip" title="Send some event IDs more than once." aria-label="Help: send some event IDs more than once." tabindex="0">?</span><input type="number" id="sim-dup-rate" min="0" max="100" value="0"></label>
       <label>Delayed % <input type="number" id="sim-delay-rate" min="0" max="100" value="0"></label>
-      <label>Out-of-order % <input type="number" id="sim-ooo-rate" min="0" max="100" value="0"></label>
-      <label>Malformed % <input type="number" id="sim-mal-rate" min="0" max="100" value="0"></label>
+      <label>Arrive before earlier readings (%) <span class="help-tip" title="Send a higher sequence number before an earlier one." aria-label="Help: send a higher sequence number before an earlier one." tabindex="0">?</span><input type="number" id="sim-ooo-rate" min="0" max="100" value="0"></label>
+      <label>Invalid readings (%) <input type="number" id="sim-mal-rate" min="0" max="100" value="0"></label>
     </div>
   </details>
 </form>
@@ -77,9 +86,10 @@
 <div id="filters" class="row">
   <input type="search" id="query" placeholder="Search event or device ID" aria-label="Search event or device ID">
   <select id="outcome" aria-label="Filter by outcome or anomaly">
-    <option value="">All outcomes</option>
+    <option value="">All results</option>
+    {% set outcome_labels = {'PROCESSED':'Processed', 'DUPLICATE':'Repeated', 'DELAYED':'Arrived late', 'OUT_OF_ORDER':'Arrived before earlier readings', 'GAP_DETECTED':'Missing reading numbers found', 'GAP_FILLED':'Missing reading numbers recovered', 'WINDOW_EXPIRED':'Outside late window'} %}
     {% for value in ['PROCESSED','DUPLICATE','DELAYED','OUT_OF_ORDER','GAP_DETECTED','GAP_FILLED','WINDOW_EXPIRED'] %}
-    <option value="{{ value }}">{{ value|replace('_',' ')|capitalize }}</option>
+    <option value="{{ value }}">{{ outcome_labels[value] }}</option>
     {% endfor %}
   </select>
   <small>Latest 500 unique events</small>
