@@ -30,6 +30,8 @@ SCENARIOS = (
 )
 
 logger = logging.getLogger(__name__)
+_release_file = Path(__file__).resolve().parents[2] / ".relaygrid-revision"
+RELEASE = _release_file.read_text(encoding="ascii").strip() if _release_file.is_file() else None
 api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
 
@@ -122,6 +124,7 @@ def health_check():
     return jsonify(
         {
             "status": "healthy" if healthy else "degraded",
+            "revision": RELEASE,
             "environment": settings.app_env,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "checks": checks,

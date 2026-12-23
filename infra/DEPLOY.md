@@ -51,3 +51,58 @@ Optional weather imports require OPENWEATHER_API_KEY. Set it with `sudoedit /etc
 Close the tunnel with Ctrl+C. Stop the instance in EC2 to pause compute between demos. EBS and other resources remain. On restart check the current public IP in EC2 and reopen the tunnel. Update ClientIPv4 through CloudFormation if your laptop's public IP changes.
 
 Deleting the stack removes the instance, queues and topic, including pending messages and instance secrets. It retains the seven DynamoDB tables and S3 archive to protect user data. A new stack creates new tables. Review retained resources and any CloudFormation upload bucket separately before removing unwanted data. Check Billing after cleanup.
+
+## Automatically deploy the original main branch
+
+This optional updater follows only the public GitHub repository
+`maheedhar2022/Distributed-e2e-cloud-interface` on `main`. Local commits, forks,
+feature branches and open PRs do not trigger deployments. Treat write access to
+that branch as permission to run application code under the EC2 instance role.
+Review branch permissions before enabling it.
+
+Use this with the systemd services created by infra/install.sh. The host needs
+outbound HTTPS to GitHub and PyPI, Python 3.11, and the existing API on loopback
+port 8000. SSH must work with noninteractive sudo. From the checkout containing
+this script, run once in PowerShell and select the private key when prompted.
+
+```powershell
+python infra/auto_deploy.py setup --host ec2-user@3.110.197.45
+```
+
+Use the current SSH username and address if different. Supply an explicit
+`--key "path-to-key.pem"` on systems without Tk. Verify the host fingerprint on
+first connection. The key stays on your laptop. If the service layout differs,
+the setup check stops and lists candidate service names. Do not run install.sh
+over a custom production deployment to bypass this check.
+
+The first check deploys the latest main release, including replacing any
+server-only code changes. The initial release directory stays on disk. The
+updater checks every two minutes after each run and stages changed code and
+dependencies in a new directory before switching the active symlink. Both
+services restart briefly. A failed health check restores the previous link
+and restarts both services. A rejected commit is skipped until main changes
+or the failed marker is cleared. Build errors leave the active release in place.
+
+The updater does not modify /etc/relaygrid.env, CloudFormation, IAM, the
+reverse proxy, or the local Wi-Fi agent. Database changes and messages
+processed by new code cannot be undone by code rollback. Run the setup command
+again to update the host updater itself. Refresh an already-open browser page
+after deployment. If the reverse proxy serves static files directly, point
+its static alias at /opt/relaygrid/static/ and configure cache revalidation.
+
+Check the running commit and logs on EC2. The health endpoint includes
+revision once main contains the matching health endpoint change.
+
+```bash
+sudo systemctl status relaygrid-deploy.timer
+sudo journalctl -u relaygrid-deploy -n 40 --no-pager
+cat /opt/relaygrid/.relaygrid-revision
+curl -fsS http://127.0.0.1:8000/api/v1/health
+```
+
+To pause future deployments, run `sudo systemctl disable --now relaygrid-deploy.timer`.
+Allow any current release to finish. To resume, run
+`sudo systemctl enable --now relaygrid-deploy.timer`. To retry a rejected
+revision after fixing the cause, remove only the rejection marker with
+`sudo rm -f /opt/relaygrid-deploy/failed` and run
+`sudo systemctl start relaygrid-deploy.service`.
