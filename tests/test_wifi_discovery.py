@@ -85,3 +85,17 @@ def test_wifi_discovery_sync_approve_and_dismiss(aws_env):
     assert approved.get_json()["device"]["device_name"] == "Living Room ESP32"
     assert approved.get_json()["device_api_key"]
     assert client.get("/api/v1/portal/devices/discovered").get_json()["items"] == []
+
+
+def test_friendly_name_and_vendor_detection():
+    from simulators.wifi_discovery import is_randomized_mac, lookup_mac_vendor, resolve_device_name
+
+    assert lookup_mac_vendor("24:6f:28:11:22:33") == "Espressif ESP"
+    assert lookup_mac_vendor("b8:27:eb:aa:bb:cc") == "Raspberry Pi"
+    assert lookup_mac_vendor("50:c7:bf:00:11:22") == "TP-Link"
+    assert is_randomized_mac("da:11:22:33:44:55") is True
+    assert is_randomized_mac("24:6f:28:11:22:33") is False
+
+    name, method = resolve_device_name("192.0.2.1", "50:c7:bf:00:11:22")
+    assert "TP-Link" in name or "Router" in name
+    assert method in ("lan_rdns", "lan_mdns", "lan_netbios", "lan_arp")
