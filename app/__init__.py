@@ -73,7 +73,7 @@ def create_app(settings: Settings | None = None) -> Flask:
                 return None
             return redirect(url_for("accounts.login_page", next="/dashboard"))
 
-        if request.path.startswith("/api/v1/auth/") or request.path == "/api/v1/health" or (request.path in {"/api/v1/events", "/api/v1/edge/check"} and request.method == "POST"):
+        if request.path.startswith("/api/v1/auth/") or request.path == "/api/v1/health" or (request.path in {"/api/v1/events", "/api/v1/edge/check", "/api/v1/portal/devices/discovered/sync"} and request.method == "POST"):
             return None
         if request.path.startswith("/api/v1/"):
             if request.path.startswith("/api/v1/admin/"):

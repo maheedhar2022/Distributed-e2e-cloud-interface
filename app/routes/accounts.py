@@ -334,6 +334,132 @@ def device_history_api(device_id: str):
     return jsonify({"items": _repo().list_events(limit=500, owner_id=user["user_id"], device_id=device_id)})
 
 
+@account_bp.route("/api/v1/portal/discovery/token", methods=["POST"])
+def create_discovery_token_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    token = f"disc-{secrets.token_urlsafe(24)}"
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    _repo().update_user(user["email"], discovery_token_hash=token_hash)
+    _repo().record_audit_log("DEVICE", "DISCOVERY_TOKEN_CREATED", "Local Wi-Fi discovery token generated", details={"user_id": user["user_id"]})
+    return jsonify({
+        "discovery_token": token,
+        "notice": "Copy this token now. Use it with simulators/wifi_discovery.py on your local Wi-Fi.",
+    }), 201
+
+
+@account_bp.route("/api/v1/portal/devices/discovered", methods=["GET"])
+def list_discovered_devices_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    discovered = user.get("discovered_devices") or {}
+    items = sorted(discovered.values(), key=lambda x: x.get("last_seen", ""), reverse=True)
+    return jsonify({"items": items})
+
+
+@account_bp.route("/api/v1/portal/devices/discovered/sync", methods=["POST"])
+def sync_discovered_devices_api():
+    repo = _repo()
+    user = _current_user()
+    if not user:
+        supplied = request.headers.get("X-Discovery-Token", "").strip()
+        if not supplied:
+            return jsonify({"error": "Unauthorized", "message": "Missing X-Discovery-Token header."}), 401
+        supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+        candidate = repo.get_user_by_discovery_token(supplied_hash)
+        if not candidate or candidate.get("status") != "active" or not hmac.compare_digest(
+            supplied_hash.encode("utf-8"), str(candidate.get("discovery_token_hash", "")).encode("utf-8")
+        ):
+            return jsonify({"error": "Unauthorized", "message": "Invalid discovery token."}), 401
+        user = candidate
+
+    body = _json_dict()
+    raw_devices = body.get("devices")
+    if not isinstance(raw_devices, list):
+        return _error("devices must be a list.")
+
+    discovered = dict(user.get("discovered_devices") or {})
+    now_iso = datetime.now(timezone.utc).isoformat()
+    synced = 0
+    for item in raw_devices[:50]:
+        if not isinstance(item, dict):
+            continue
+        fp = str(item.get("fingerprint", "")).strip()[:64]
+        if not fp:
+            continue
+        name = " ".join(str(item.get("name") or fp).strip().split())[:80] or fp
+        discovered[fp] = {
+            "fingerprint": fp,
+            "name": name,
+            "ip_address": str(item.get("ip_address", ""))[:45],
+            "mac_address": str(item.get("mac_address", ""))[:32],
+            "method": str(item.get("method", "lan_arp"))[:32],
+            "device_type": str(item.get("device_type", "wifi_lan_host"))[:40],
+            "last_seen": str(item.get("last_seen") or now_iso)[:40],
+        }
+        synced += 1
+
+    # Cap stored pending devices to 100
+    if len(discovered) > 100:
+        keep = sorted(discovered.items(), key=lambda kv: kv[1].get("last_seen", ""), reverse=True)[:100]
+        discovered = dict(keep)
+
+    repo.update_user(user["email"], discovered_devices=discovered)
+    return jsonify({"synced": synced, "total_discovered": len(discovered)}), 200
+
+
+@account_bp.route("/api/v1/portal/devices/discovered/<fingerprint>/approve", methods=["POST"])
+def approve_discovered_device_api(fingerprint: str):
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    repo = _repo()
+    discovered = dict(user.get("discovered_devices") or {})
+    entry = discovered.pop(fingerprint, None)
+    if not entry:
+        return jsonify({"error": "Not Found"}), 404
+
+    name = " ".join(str(entry.get("name") or fingerprint).strip().split())[:80]
+    if len(name) < 2:
+        name = f"wifi-{fingerprint}"[:80]
+    device_id = f"dev-{secrets.token_urlsafe(12).replace('-', '').replace('_', '')}"
+    device_api_key = secrets.token_urlsafe(32)
+    device = {
+        "device_id": device_id,
+        "owner_user_id": user["user_id"],
+        "device_name": name,
+        "device_api_key_hash": hashlib.sha256(device_api_key.encode("utf-8")).hexdigest(),
+        "status": "active",
+        "last_sequence": 0,
+        "missing_sequences": [],
+        "registered_at": datetime.now(timezone.utc).isoformat(),
+        "discovered_ip": entry.get("ip_address", ""),
+        "discovered_mac": entry.get("mac_address", ""),
+    }
+    repo.device_table.put_item(Item=device, ConditionExpression="attribute_not_exists(device_id)")
+    repo.save_local_device(device_id)
+    repo.update_user(user["email"], discovered_devices=discovered)
+    repo.record_audit_log("DEVICE", "DISCOVERED_APPROVED", f"Approved Wi-Fi device {name}", device_id=device_id, details={"user_id": user["user_id"], "fingerprint": fingerprint})
+    safe_device = {k: v for k, v in device.items() if k != "device_api_key_hash"}
+    return jsonify({"device": safe_device, "device_api_key": device_api_key, "api_key_notice": "Copy this key now. It will not be shown again."}), 201
+
+
+@account_bp.route("/api/v1/portal/devices/discovered/<fingerprint>", methods=["DELETE"])
+def dismiss_discovered_device_api(fingerprint: str):
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    repo = _repo()
+    discovered = dict(user.get("discovered_devices") or {})
+    if fingerprint not in discovered:
+        return jsonify({"error": "Not Found"}), 404
+    discovered.pop(fingerprint)
+    repo.update_user(user["email"], discovered_devices=discovered)
+    return jsonify({"dismissed": fingerprint})
+
+
 @account_bp.route("/api/v1/portal/events", methods=["POST"])
 def portal_submit_event_api():
     user = _current_user()

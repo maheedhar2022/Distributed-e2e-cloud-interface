@@ -84,6 +84,20 @@ class DynamoDBRepository:
                 return None
             scan_kwargs["ExclusiveStartKey"] = last_key
 
+    def get_user_by_discovery_token(self, token_hash: str) -> Optional[Dict[str, Any]]:
+        if not token_hash:
+            return None
+        scan_kwargs: Dict[str, Any] = {"FilterExpression": Attr("discovery_token_hash").eq(token_hash)}
+        while True:
+            resp = self.users_table.scan(**scan_kwargs)
+            items = resp.get("Items", [])
+            if items:
+                return from_ddb(items[0])
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                return None
+            scan_kwargs["ExclusiveStartKey"] = last_key
+
     def create_user(self, user: Dict[str, Any]) -> None:
         self.users_table.put_item(Item=to_ddb(user), ConditionExpression="attribute_not_exists(email)")
 

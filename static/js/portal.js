@@ -284,3 +284,53 @@ document.addEventListener("visibilitychange", () => {
   else load();
 });
 load();
+
+async function loadDiscoveredDevices() {
+  try {
+    const data = await api("/api/v1/portal/devices/discovered");
+    const items = data.items || [];
+    const el = document.getElementById("discovered-devices-list");
+    if (!el) return;
+    if (!items.length) {
+      el.innerHTML = '<p class="empty-state">No nearby Wi-Fi devices synced yet. Click "Generate discovery token" and run the agent on your Wi-Fi.</p>';
+      return;
+    }
+    el.innerHTML = `<table><thead><tr><th>Name</th><th>IP Address</th><th>MAC</th><th>Method</th><th>Last Seen</th><th>Actions</th></tr></thead><tbody>` +
+      items.map((d) => `<tr>
+        <td><b>${safe(d.name)}</b></td>
+        <td><code>${safe(d.ip_address || "—")}</code></td>
+        <td><code>${safe(d.mac_address || "—")}</code></td>
+        <td><span class="status-chip">${safe(d.method || "lan_arp")}</span></td>
+        <td>${safe((d.last_seen || "").replace("T", " ").slice(0, 19))}</td>
+        <td><button type="button" class="text-action" data-approve-fp="${safe(d.fingerprint)}">Approve &amp; Register</button> · <button type="button" class="text-action" data-dismiss-fp="${safe(d.fingerprint)}">Dismiss</button></td>
+      </tr>`).join("") + `</tbody></table>`;
+    el.querySelectorAll("[data-approve-fp]").forEach((b) => b.addEventListener("click", async () => {
+      try {
+        const res = await api(`/api/v1/portal/devices/discovered/${encodeURIComponent(b.dataset.approveFp)}/approve`, { method: "POST" });
+        showOneTimeKey("Wi-Fi device approved", res.device.device_name, res.device_api_key, res.api_key_notice);
+        await Promise.all([load(), loadDiscoveredDevices()]);
+        notice("Wi-Fi device registered! Copy its one-time API key.");
+      } catch (e) { notice(e.message, true); }
+    }));
+    el.querySelectorAll("[data-dismiss-fp]").forEach((b) => b.addEventListener("click", async () => {
+      try {
+        await api(`/api/v1/portal/devices/discovered/${encodeURIComponent(b.dataset.dismissFp)}`, { method: "DELETE" });
+        await loadDiscoveredDevices();
+        notice("Discovered device dismissed.");
+      } catch (e) { notice(e.message, true); }
+    }));
+  } catch (err) {
+    console.warn("Could not load discovered devices", err);
+  }
+}
+document.getElementById("gen-discovery-token-btn")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/v1/portal/discovery/token", { method: "POST" });
+    const box = document.getElementById("discovery-token-box");
+    const cmd = `python simulators/wifi_discovery.py --api-url ${location.origin} --token ${res.discovery_token} --scan-subnet`;
+    box.classList.remove("hidden");
+    box.innerHTML = `${safe(res.notice)}<code>${safe(cmd)}</code>`;
+    notice("Discovery token generated. Run the command on your Wi-Fi computer.");
+  } catch (e) { notice(e.message, true); }
+});
+loadDiscoveredDevices();

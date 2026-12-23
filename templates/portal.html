@@ -20,6 +20,11 @@
           <code>python simulators/edge_simulator.py --check</code>
           <p>Use HTTPS on a remote server. A localhost address only works on the same computer.</p>
         </details>
+        <div class="portal-card" style="margin-bottom:1.25rem;">
+          <div class="portal-card-heading"><div><h3>Nearby Wi-Fi devices (auto-discovery)</h3><p>Run the local discovery agent on your Wi-Fi to detect LAN/UDP IoT devices and approve them here in one click.</p></div><button class="portal-secondary" type="button" id="gen-discovery-token-btn">Generate discovery token</button></div>
+          <div id="discovery-token-box" class="device-key-box hidden" role="alert" style="margin-top:.75rem;"></div>
+          <div id="discovered-devices-list" class="table-wrap" style="margin-top:.75rem;"><p class="empty-state">No nearby Wi-Fi devices synced yet.</p></div>
+        </div>
         <div id="device-list" class="device-grid"><p class="empty-state">Loading your devices…</p></div>
       </section>
       <section class="portal-panel" id="portal-events"><div class="portal-section-heading"><div><h2>Your updates</h2><p>Search the updates sent by your devices.</p></div><button class="portal-primary" data-open="simulate">＋ Send a test update</button></div>
