@@ -10,6 +10,8 @@
 - **Duplicate Payload Handling & Idempotency:** Atomic DynamoDB conditional writes (`attribute_not_exists(event_id)`) guarantee exactly-once record creation even under concurrent retries. Tracks `duplicate_count`, `last_duplicate_at`, payload drift prevention (`payload_changed`), per-device duplicate counters, and full audit records (`DUPLICATE_DETECTED`).
 - **Delayed & Out-of-Order Reconciliation:** Compares event timestamps against ingestion timestamps, classifies delivery against configurable delay threshold (`DELAY_THRESHOLD_SECONDS=30`) and reconciliation window (`RECONCILIATION_WINDOW_SECONDS=300`) as `ON_TIME`, `LATE_WITHIN_WINDOW`, or `EXPIRED_WINDOW` without losing valid data. Detects sequence gaps (`GAP_DETECTED`), prevents older events from overwriting newer device state, tracks gap closures (`GAP_FILLED` / `SEQUENCE_GAP_FILLED`), and uses optimistic concurrency retries on device state updates.
 - **Malformed Payload Handling:** Safely rejects invalid JSON, missing fields, incorrect data types, invalid timestamps, unsupported schema versions, unexpected fields, invalid value ranges, and oversized payloads (HTTP `400`/`413`/`422`). Persists rejection metadata in DynamoDB (`relaygrid-audit-logs`), archives rejected payloads to S3, and exposes `/api/v1/rejections`.
+- **Alert Delivery & Custom Threshold Rules:** In-portal email (SNS with human-readable `MessageStructure=json` formatting + SMTP) and SSRF-safe webhook notifications, plus a per-user threshold rules engine (up to 25 rules) supporting `temperature_c`, `humidity_pct`, `pressure_hpa`, `battery_pct`, and `delay_seconds` with operators (`gt`, `gte`, `lt`, `lte`, `eq`), severity (`INFO`, `WARNING`, `CRITICAL`), and cooldowns.
+- **Local Wi-Fi Device Auto-Discovery:** `simulators/wifi_discovery.py` scans the local network (ARP table / beacon) and syncs discovered devices to the portal using a discovery token for one-click approval or dismissal.
 - **Edge Device Simulators:** Multi-device simulation with SQLite offline buffering, exponential backoff + jitter, concurrent duplicate bursts (`concurrent_duplicates`), configurable failure injection percentages (`--duplicate-rate`, `--delay-rate`, `--out-of-order-rate`, `--malformed-rate`), simultaneous failure simulation (`simultaneous`), 10 malformed variants (including raw broken JSON & oversized payloads), and network outage recovery.
 - **Asynchronous Ingestion API:** Flask REST API returning `HTTP 202 Accepted` only after durable SQS enqueue, with API-key auth (`X-API-Key`), request IDs, and structured JSON logging.
 - **RelayGrid Dashboard:** Real-time monitoring UI with dedicated analytics panels for Duplicate Handling, Delayed & Out-of-Order Handling, and Malformed Payloads, a Rejections tab, device reconciliation status, failure-injection simulation controls, and event detail inspection.
@@ -83,6 +85,16 @@ python simulators/edge_simulator.py --flush-only
 | `GET /api/v1/admin/dead-letters`         | Admin                  | Inspect up to 10 visible DLQ messages                                                                                                                          |
 | `POST /api/v1/admin/dead-letters/replay` | Admin                  | Revalidate and replay a selected valid DLQ message to the main queue                                                                                           |
 | `GET /api/v1/admin/benchmark-report`     | Admin                  | Fetch saved benchmark summary (local file or S3 `benchmarks/locust_local_run.json`)                                                                            |
+| `GET/PATCH /api/v1/portal/alerts/settings` | Session              | Read or update email, webhook, and trigger alert preferences                                                                                                   |
+| `POST /api/v1/portal/alerts/sns-subscribe` | Session              | Subscribe the configured email address to SNS alerts                                                                                                           |
+| `POST /api/v1/portal/alerts/test`        | Session                | Send a test alert through configured delivery channels                                                                                                         |
+| `GET/POST /api/v1/portal/alerts/rules`   | Session                | List or create custom threshold alert rules                                                                                                                    |
+| `PATCH/DELETE /api/v1/portal/alerts/rules/<rule_id>` | Session    | Update or delete a custom threshold alert rule                                                                                                                 |
+| `POST /api/v1/portal/discovery/token`    | Session                | Generate a discovery token for the local Wi-Fi auto-discovery agent                                                                                            |
+| `GET /api/v1/portal/devices/discovered`  | Session                | List discovered local network devices awaiting review                                                                                                          |
+| `POST /api/v1/portal/devices/discovered/sync` | Discovery token   | Submit discovered LAN devices from `simulators/wifi_discovery.py`                                                                                              |
+| `POST /api/v1/portal/devices/discovered/<fingerprint>/approve` | Session | Approve a discovered device and register it to the account                                                                                                   |
+| `DELETE /api/v1/portal/devices/discovered/<fingerprint>` | Session | Dismiss a discovered device from the pending list                                                                                                              |
 
 ## Configuration
 
@@ -178,11 +190,11 @@ Starting with `python run_local_stack.py` saves local account records, including
 
 Thanks to everyone who has contributed to **RelayGrid**:
 
-| Contributor             | Role / GitHub                                                |
-| ----------------------- | ------------------------------------------------------------ |
-| **Maheedhar Panguluri** | [@maheedhar2022](https://github.com/maheedhar2022)           |
-| **Purajit Mahapatra**   | [@purajitmahapatra92](https://github.com/purajitmahapatra92) |
-| **Dushyanth**           | [@GitbyDushyanth](https://github.com/GitbyDushyanth)         |
+| Contributor             | GitHub                                                       | Recent Contributions                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Maheedhar Panguluri** | [@maheedhar2022](https://github.com/maheedhar2022)           | Alert delivery (SNS/SMTP + SSRF-safe webhooks), threshold alert rules engine, human-readable SNS email formatting, Wi-Fi device auto-discovery, EC2 template hardening, deployment runbook, notification/device key rotation |
+| **Purajit Mahapatra**   | [@purajitmahapatra92](https://github.com/purajitmahapatra92) | RelayGrid rebrand, private EC2 demo CloudFormation stack & systemd services, OpenWeather integration, dashboard & API fixes, simulator/portal updates |
+| **Dushyanth**           | [@GitbyDushyanth](https://github.com/GitbyDushyanth)         | Repository maintenance and pull request reviews/merges                                                                                                  |
 
 <a href="https://github.com/maheedhar2022/Distributed-e2e-cloud-interface/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=maheedhar2022/Distributed-e2e-cloud-interface" alt="Contributors" />
