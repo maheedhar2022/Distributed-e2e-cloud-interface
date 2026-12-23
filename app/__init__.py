@@ -96,6 +96,10 @@ def create_app(settings: Settings | None = None) -> Flask:
             "accounts.portal_devices_api", "accounts.rotate_device_key_api"
         }:
             response.headers["Cache-Control"] = "no-store"
+        if request.endpoint == "api.health_check":
+            response.headers["Cache-Control"] = "no-store"
+        elif request.endpoint == "static" or response.mimetype == "text/html":
+            response.headers.setdefault("Cache-Control", "no-cache")
         response.headers["X-Request-ID"] = getattr(g, "request_id", "")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
