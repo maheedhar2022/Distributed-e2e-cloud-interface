@@ -1,4 +1,5 @@
 import logging
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -48,6 +49,7 @@ class ReconciliationEngine:
         self.s3 = s3_service
         self.sns = sns_service
         self.settings = settings
+        self._idempotency_lock = threading.Lock()
 
     def _window_status(self, delay_seconds: float) -> tuple[bool, str]:
         is_delayed = delay_seconds > self.settings.delay_threshold_seconds
@@ -130,10 +132,11 @@ class ReconciliationEngine:
         )
 
         try:
-            self.repo.events_table.put_item(
-                Item=event_record,
-                ConditionExpression="attribute_not_exists(event_id)",
-            )
+            with self._idempotency_lock:
+                self.repo.events_table.put_item(
+                    Item=event_record,
+                    ConditionExpression="attribute_not_exists(event_id)",
+                )
         except ClientError as exc:
             if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 return self._handle_duplicate(
