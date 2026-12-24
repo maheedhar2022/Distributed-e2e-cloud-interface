@@ -91,7 +91,10 @@ class SQSWorker:
             except Exception as exc:
                 event_id = body_dict.get("event_id", msg.get("MessageId", "unknown"))
                 logger.exception("Failed processing SQS message %s: %s", event_id, exc)
-                self.s3.archive_failed_event(event_id, body_dict or {"raw": msg["Body"]}, str(exc))
+                try:
+                    self.s3.archive_failed_event(event_id, body_dict or {"raw": msg["Body"]}, str(exc))
+                except Exception:
+                    logger.exception("Failed to archive failed event %s", event_id)
                 metadata = body_dict.get("metadata")
                 owner_user_id = metadata.get("_owner_user_id") if isinstance(metadata, dict) else None
                 if owner_user_id:
@@ -144,7 +147,7 @@ class SQSWorker:
                     dedupe_key="dlq:non_empty",
                 )
         except Exception:
-            pass
+            logger.exception("Failed to check DLQ alerts")
 
     def run_forever(self) -> None:
         def _stop(signum, frame):

@@ -64,7 +64,7 @@ def is_safe_webhook_url(url: str, is_local: bool = False) -> tuple[bool, str]:
                 if ip.is_link_local or (not is_local and (ip.is_private or ip.is_loopback or ip.is_reserved or ip.is_multicast)):
                     return False, "Webhook URL resolves to a blocked IP address."
         except socket.gaierror:
-            pass
+            return False, "Webhook URL could not be resolved."
     return True, ""
 
 
@@ -93,7 +93,7 @@ def send_webhook_alert(webhook_url: str, payload: Dict[str, Any], is_local: bool
     if not safe:
         return {"status": "blocked", "message": reason}
     try:
-        resp = requests.post(webhook_url, json=payload, timeout=5)
+        resp = requests.post(webhook_url, json=payload, timeout=5, allow_redirects=False)
         if 200 <= resp.status_code < 300:
             return {"status": "sent", "http_status": resp.status_code}
         return {"status": "error", "http_status": resp.status_code, "message": f"Webhook returned HTTP {resp.status_code}."}
