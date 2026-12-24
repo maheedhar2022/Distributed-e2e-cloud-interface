@@ -98,6 +98,23 @@ class DynamoDBRepository:
                 return None
             scan_kwargs["ExclusiveStartKey"] = last_key
 
+    def remove_discovery(self, email: str, fingerprint: str, synced_at: str) -> bool:
+        """A late approval or dismissal must never restore an older network snapshot."""
+        try:
+            self.users_table.update_item(
+                Key={"email": email.lower()},
+                UpdateExpression="REMOVE discovered_devices.#fp",
+                ConditionExpression="discovery_synced_at = :stamp AND attribute_exists(discovered_devices.#fp)",
+                ExpressionAttributeNames={"#fp": fingerprint},
+                ExpressionAttributeValues={":stamp": synced_at},
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        self._save_local_account(email)
+        return True
+
     def create_user(self, user: Dict[str, Any]) -> None:
         self.users_table.put_item(Item=to_ddb(user), ConditionExpression="attribute_not_exists(email)")
 

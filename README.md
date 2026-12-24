@@ -92,7 +92,7 @@ python simulators/edge_simulator.py --flush-only
 | `PATCH/DELETE /api/v1/portal/alerts/rules/<rule_id>` | Session    | Update or delete a custom threshold alert rule                                                                                                                 |
 | `POST /api/v1/portal/discovery/token`    | Session                | Generate a discovery token for the local Wi-Fi auto-discovery agent                                                                                            |
 | `GET /api/v1/portal/devices/discovered`  | Session                | List discovered local network devices awaiting review                                                                                                          |
-| `POST /api/v1/portal/devices/discovered/sync` | Discovery token   | Submit discovered LAN devices from `simulators/wifi_discovery.py`                                                                                              |
+| `POST /api/v1/portal/devices/discovered/sync` | Discovery token   | Replace pending devices with the latest snapshot (up to 50). An empty list clears it. Pending entries expire after 5 minutes.                                                                                              |
 | `POST /api/v1/portal/devices/discovered/<fingerprint>/approve` | Session | Approve a discovered device and register it to the account                                                                                                   |
 | `DELETE /api/v1/portal/devices/discovered/<fingerprint>` | Session | Dismiss a discovered device from the pending list                                                                                                              |
 

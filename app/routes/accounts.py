@@ -4,7 +4,7 @@ import hmac
 import logging
 import secrets
 import smtplib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any, Dict
 
@@ -349,14 +349,31 @@ def create_discovery_token_api():
     }), 201
 
 
+DISCOVERY_MAX_AGE = timedelta(minutes=5)
+
+
+def _discovery_is_current(user):
+    """Only server-timestamped snapshots can be listed or approved."""
+    try:
+        synced_at = datetime.fromisoformat(user.get("discovery_synced_at", ""))
+        age = datetime.now(timezone.utc) - synced_at
+    except (TypeError, ValueError):
+        return False
+    return timedelta(0) <= age < DISCOVERY_MAX_AGE
+
+
 @account_bp.route("/api/v1/portal/devices/discovered", methods=["GET"])
 def list_discovered_devices_api():
     user = _current_user()
     if not user:
         return jsonify({"error": "Unauthorized"}), 401
-    discovered = user.get("discovered_devices") or {}
+    current = _discovery_is_current(user)
+    discovered = (user.get("discovered_devices") or {}) if current else {}
     items = sorted(discovered.values(), key=lambda x: x.get("last_seen", ""), reverse=True)
-    return jsonify({"items": items})
+    synced_at = user.get("discovery_synced_at")
+    response = jsonify(items=items, synced_at=synced_at, expired=bool(synced_at and not current))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @account_bp.route("/api/v1/portal/devices/discovered/sync", methods=["POST"])
@@ -380,13 +397,13 @@ def sync_discovered_devices_api():
     if not isinstance(raw_devices, list):
         return _error("devices must be a list.")
 
-    discovered = dict(user.get("discovered_devices") or {})
+    # The agent sends one complete snapshot, including an empty list on an empty scan.
+    discovered = {}
     now_iso = datetime.now(timezone.utc).isoformat()
-    synced = 0
     for item in raw_devices[:50]:
         if not isinstance(item, dict):
             continue
-        fp = str(item.get("fingerprint", "")).strip()[:64]
+        fp = str(item.get("fingerprint") or "").strip()[:64]
         if not fp:
             continue
         name = " ".join(str(item.get("name") or fp).strip().split())[:80] or fp
@@ -399,15 +416,11 @@ def sync_discovered_devices_api():
             "device_type": str(item.get("device_type", "wifi_lan_host"))[:40],
             "last_seen": str(item.get("last_seen") or now_iso)[:40],
         }
-        synced += 1
+    if raw_devices and not discovered:
+        return _error("No valid device fingerprints supplied.")
 
-    # Cap stored pending devices to 100
-    if len(discovered) > 100:
-        keep = sorted(discovered.items(), key=lambda kv: kv[1].get("last_seen", ""), reverse=True)[:100]
-        discovered = dict(keep)
-
-    repo.update_user(user["email"], discovered_devices=discovered)
-    return jsonify({"synced": synced, "total_discovered": len(discovered)}), 200
+    repo.update_user(user["email"], discovered_devices=discovered, discovery_synced_at=now_iso)
+    return jsonify({"synced": len(discovered), "total_discovered": len(discovered)}), 200
 
 
 @account_bp.route("/api/v1/portal/devices/discovered/<fingerprint>/approve", methods=["POST"])
@@ -416,9 +429,8 @@ def approve_discovered_device_api(fingerprint: str):
     if not user:
         return jsonify({"error": "Unauthorized"}), 401
     repo = _repo()
-    discovered = dict(user.get("discovered_devices") or {})
-    entry = discovered.pop(fingerprint, None)
-    if not entry:
+    entry = (user.get("discovered_devices") or {}).get(fingerprint)
+    if not entry or not _discovery_is_current(user):
         return jsonify({"error": "Not Found"}), 404
 
     name = " ".join(str(entry.get("name") or fingerprint).strip().split())[:80]
@@ -440,7 +452,7 @@ def approve_discovered_device_api(fingerprint: str):
     }
     repo.device_table.put_item(Item=device, ConditionExpression="attribute_not_exists(device_id)")
     repo.save_local_device(device_id)
-    repo.update_user(user["email"], discovered_devices=discovered)
+    repo.remove_discovery(user["email"], fingerprint, user["discovery_synced_at"])
     repo.record_audit_log("DEVICE", "DISCOVERED_APPROVED", f"Approved Wi-Fi device {name}", device_id=device_id, details={"user_id": user["user_id"], "fingerprint": fingerprint})
     safe_device = {k: v for k, v in device.items() if k != "device_api_key_hash"}
     return jsonify({"device": safe_device, "device_api_key": device_api_key, "api_key_notice": "Copy this key now. It will not be shown again."}), 201
@@ -452,11 +464,10 @@ def dismiss_discovered_device_api(fingerprint: str):
     if not user:
         return jsonify({"error": "Unauthorized"}), 401
     repo = _repo()
-    discovered = dict(user.get("discovered_devices") or {})
-    if fingerprint not in discovered:
+    if not _discovery_is_current(user) or fingerprint not in (user.get("discovered_devices") or {}):
         return jsonify({"error": "Not Found"}), 404
-    discovered.pop(fingerprint)
-    repo.update_user(user["email"], discovered_devices=discovered)
+    if not repo.remove_discovery(user["email"], fingerprint, user["discovery_synced_at"]):
+        return _error("The list changed. Refresh and try again.", 409)
     return jsonify({"dismissed": fingerprint})
 
 
