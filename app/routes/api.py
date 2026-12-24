@@ -156,9 +156,12 @@ def check_edge_connection():
     """Authenticate a registered producer without enqueueing a message."""
     if not g.edge_owner_user_id:
         return jsonify(message="Use a registered device ID and its device key."), 403
-    return jsonify(status="connected", device_id=g.edge_device["device_id"],
-                   last_sequence=int(g.edge_device.get("last_sequence", 0)),
-                   schema_version="1.0", request_id=g.request_id)
+    last = int(g.edge_device.get("last_sequence", 0))
+    response = jsonify(status="connected", device_id=g.edge_device["device_id"],
+                       last_sequence=last, schema_version="1.0", request_id=g.request_id)
+    # Small device clients can read the cursor without a JSON dependency.
+    response.headers["RelayGrid-Last-Sequence"] = str(last)
+    return response
 
 
 @api_bp.post("/admin/demo-event")

@@ -2,6 +2,23 @@
 
 [Start the local demo](../README.md#try-it-on-windows) first. For the commands below, open another PowerShell window in the project folder and activate the virtual environment with `.\.venv\Scripts\Activate.ps1`.
 
+## Send one reading with Java
+
+For a sensor computer with JDK 17 or newer, copy just [RelayEdge.java](../simulators/RelayEdge.java). No Python installation or Java libraries are needed on that computer. The server must include the updated device check endpoint.
+
+Register a test sensor under **Devices**. From the folder containing the Java file, replace the device ID below with yours. For a remote server, replace the local URL with your trusted HTTPS ingestion URL.
+
+```powershell
+$env:RELAYGRID_DEVICE_ID = "dev-your-id"
+$env:RELAYGRID_API_URL = "http://127.0.0.1:8000/api/v1/events"
+java RelayEdge.java --check
+java RelayEdge.java 4.2
+```
+
+Enter the device key at the hidden prompt. For automation, supply it through `RELAYGRID_EDGE_API_KEY` from a secret store. The client rejects redirects and allows plain HTTP only on 127.0.0.1 or [::1].
+
+The first command verifies access without sending data. The second queues a 4.2 °C reading. Use one sender per device and wait for **Events** to show the processed reading before sending another. The client uses the last processed sequence and creates a new event ID each run. Check **Events** before retrying an uncertain delivery. Use the Python simulator below for offline buffering or bursts.
+
 ## Connect a registered device
 
 In **Devices**, register a device and save its one-time key privately. Set these environment variables on the computer that sends updates.
