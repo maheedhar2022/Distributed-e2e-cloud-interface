@@ -25,7 +25,7 @@ def aws_env(monkeypatch):
         )
 
         # In mock_aws(), boto3 should NOT hit an external HTTP endpoint_url
-        settings = Settings(app_env="cloud", secret_key="test-session-secret", admin_api_key="test-admin-key", aws_access_key_id=None, aws_secret_access_key=None, aws_endpoint_url=None)
+        settings = Settings(app_env="cloud", secret_key="test-session-secret", admin_api_key="test-admin-key", aws_access_key_id=None, aws_secret_access_key=None, aws_endpoint_url=None, edge_api_keys=["test-edge-key"])
         clients = AWSClientBundle(settings)
         queues = ensure_sqs_queues(clients, settings)
         ensure_dynamodb_tables(clients, settings)

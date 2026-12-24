@@ -343,3 +343,32 @@ def test_first_delivery_with_gap_tracks_late_arrivals(aws_env):
     assert state["last_sequence"] == 4
     assert state["missing_sequences"] == [1, 3]
     assert state["gaps_filled_count"] == 1
+
+def test_worker_continues_after_failed_archive():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    worker = SQSWorker.__new__(SQSWorker)
+    worker.settings = SimpleNamespace(worker_batch_size=2, worker_poll_wait_seconds=0)
+    worker.get_queue_url = Mock(return_value='q')
+    worker.clients = SimpleNamespace(sqs=Mock())
+    worker.clients.sqs.receive_message.return_value = {'Messages': [{'ReceiptHandle': 'r1', 'Body': json.dumps({'event_id': 'bad', 'metadata': {'_owner_user_id': 'u'}}), 'Attributes': {'ApproximateReceiveCount': '2'}}, {'ReceiptHandle': 'r2', 'Body': json.dumps({'event_id': 'ok'})}]}
+    worker.engine = Mock()
+    worker.engine.process_event.side_effect = [ValueError('bad'), {'event_id': 'ok', 'device_id': 'd', 'outcome': 'PROCESSED', 'latency_ms': 1}]
+    worker.s3 = Mock()
+    worker.s3.archive_failed_event.side_effect = RuntimeError('archive unavailable')
+    worker.repo = Mock()
+    worker.sns = Mock()
+    worker._check_dlq_alert = Mock()
+    assert worker.poll_once() == 1
+    worker.repo.record_notification.assert_called_once()
+    worker.repo.record_audit_log.assert_called_once()
+    worker.sns.publish_alert.assert_called_once()
+    worker.clients.sqs.delete_message.assert_called_once_with(QueueUrl='q', ReceiptHandle='r2')
+    worker._check_dlq_alert.assert_called_once()
+
+def test_dlq_alert_failure_is_logged(caplog):
+    from unittest.mock import Mock
+    worker = SQSWorker.__new__(SQSWorker)
+    worker.get_dlq_url = Mock(side_effect=RuntimeError('down'))
+    worker._check_dlq_alert()
+    assert 'Failed to check DLQ alerts' in caplog.text

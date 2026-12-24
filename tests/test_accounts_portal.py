@@ -271,3 +271,22 @@ def test_mark_notifications_read_and_isolated(aws_env):
     assert res.status_code == 200
     assert res.get_json()["updated"] == 1
     assert all(item["read"] for item in c1.get("/api/v1/portal/notifications").get_json()["items"])
+
+def test_contact_errors_preserve_escaped_input(aws_env):
+    settings = aws_env["settings"]
+    settings.smtp_host = ""
+    client = create_app(settings).test_client()
+    payload = {"name": "Alice", "email": "alice@example.com", "message": "<help>"}
+    response = client.post("/contact", data={**payload, "name": "A"})
+    assert response.status_code == 400
+    html = response.get_data(as_text=True)
+    assert 'value="A"' in html
+    assert 'value="alice@example.com"' in html
+    assert "&lt;help&gt;" in html
+    response = client.post("/contact", data=payload)
+    assert response.status_code == 503
+    html = response.get_data(as_text=True)
+    assert 'value="Alice"' in html
+    assert 'value="alice@example.com"' in html
+    assert "&lt;help&gt;" in html
+    assert "Your support request was sent." not in html
