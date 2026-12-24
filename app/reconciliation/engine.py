@@ -128,7 +128,11 @@ class ReconciliationEngine:
                 "window_status": window_status,
                 "is_delayed": is_delayed,
                 "duplicate_count": 0,
-                "status": "PROCESSED",
+                # Keep the idempotency record visibly incomplete until all
+                # reconciliation work below has finished. A redelivery can then
+                # resume this event instead of treating it as a completed duplicate.
+                "status": "PROCESSING",
+                "processing_started_at": now_iso,
             }
         )
 
@@ -167,30 +171,50 @@ class ReconciliationEngine:
         owner_user_id: Optional[str],
         simulate_crash_after_commit: bool,
     ) -> Dict[str, Any]:
+        inserted = False
         try:
             self.repo.events_table.put_item(
                 Item=event_record,
                 ConditionExpression="attribute_not_exists(event_id)",
             )
+            inserted = True
         except ClientError as exc:
             if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                return self._handle_duplicate(
-                    event=event,
-                    attempt_id=attempt_id,
-                    receive_count=receive_count,
-                    now_iso=now_iso,
-                    ingested_at_iso=ingested_at.isoformat(),
-                    latency_ms=latency_ms,
-                    is_delayed=is_delayed,
-                    delay_seconds=delay_seconds,
-                    clock_skew_seconds=clock_skew_seconds,
-                    window_status=window_status,
-                    window_seconds=window_seconds,
-                    owner_user_id=owner_user_id,
+                existing = self.repo.events_table.get_item(
+                    Key={"event_id": event.event_id},
+                    ConsistentRead=True,
+                ).get("Item") or {}
+                same_event = (
+                    existing.get("schema_version") == event.schema_version
+                    and existing.get("device_id") == event.device_id
+                    and existing.get("event_type") == event.event_type
+                    and existing.get("event_timestamp", existing.get("timestamp")) == event.timestamp.isoformat()
+                    and int(existing.get("sequence_number", -1)) == event.sequence_number
+                    and existing.get("payload") == event.payload.model_dump()
                 )
-            raise
+                if existing.get("status") != "PROCESSING" or not same_event:
+                    return self._handle_duplicate(
+                        event=event,
+                        attempt_id=attempt_id,
+                        receive_count=receive_count,
+                        now_iso=now_iso,
+                        ingested_at_iso=ingested_at.isoformat(),
+                        latency_ms=latency_ms,
+                        is_delayed=is_delayed,
+                        delay_seconds=delay_seconds,
+                        clock_skew_seconds=clock_skew_seconds,
+                        window_status=window_status,
+                        window_seconds=window_seconds,
+                        owner_user_id=owner_user_id,
+                    )
+                logger.info(
+                    "Resuming incomplete event processing",
+                    extra={"event_id": event.event_id, "device_id": event.device_id},
+                )
+            else:
+                raise
 
-        if simulate_crash_after_commit:
+        if inserted and simulate_crash_after_commit:
             self._record_attempt(event.event_id, attempt_id, receive_count, "CRASHED_AFTER_COMMIT", now_iso, latency_ms, owner_user_id)
             raise RuntimeError("Simulated worker crash after DynamoDB commit (before SQS delete)")
 
@@ -238,11 +262,13 @@ class ReconciliationEngine:
         self.repo.events_table.update_item(
             Key={"event_id": event.event_id},
             UpdateExpression=(
-                "SET reconciliation_outcome = :ro, reconciliation_status = :rs, "
+                "SET #status = :status, reconciliation_outcome = :ro, reconciliation_status = :rs, "
                 "anomalies = :an, filled_gap = :fg, open_gaps_after = :og"
             ),
+            ExpressionAttributeNames={"#status": "status"},
             ExpressionAttributeValues=to_ddb(
                 {
+                    ":status": primary_outcome,
                     ":ro": primary_outcome,
                     ":rs": reconciliation_status,
                     ":an": anomalies,
