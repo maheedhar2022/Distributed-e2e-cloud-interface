@@ -15,11 +15,20 @@ def test_health_endpoint(aws_env):
     client = app.test_client()
     resp = client.get("/api/v1/health")
     assert resp.status_code == 200
-    data = resp.get_json()
-    assert data["status"] == "healthy"
-    assert data["checks"]["sqs"] == "ok"
-    assert data["checks"]["dynamodb"] == "ok"
-    assert data["checks"]["s3"] == "ok"
+    assert resp.get_json() == {"status": "healthy"}
+
+    denied = client.get("/api/v1/admin/health")
+    assert denied.status_code == 403
+
+    detailed = client.get(
+        "/api/v1/admin/health",
+        headers={"X-Admin-API-Key": aws_env["settings"].admin_api_key},
+    )
+    assert detailed.status_code == 200
+    checks = detailed.get_json()["checks"]
+    assert checks["sqs"] == "ok"
+    assert checks["dynamodb"] == "ok"
+    assert checks["s3"] == "ok"
 
 
 def test_ingest_requires_valid_api_key(aws_env):
