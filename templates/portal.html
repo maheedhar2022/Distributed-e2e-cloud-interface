@@ -22,6 +22,7 @@
         </details>
         <div class="portal-card" style="margin-bottom:1.25rem;">
           <div class="portal-card-heading"><div><h3>Nearby Wi-Fi devices</h3><p>Keep the local agent running to scan on request. It only connects out to this server; no router ports are needed.</p></div><div><button class="portal-secondary" type="button" id="scan-nearby-btn">Scan nearby devices</button> <button class="portal-secondary" type="button" id="gen-discovery-token-btn">Generate discovery token</button></div></div>
+          <details class="connection-guide"><summary>Set up local scanning</summary><p>On a computer connected to your Wi-Fi, open the RelayGrid project folder with Python and its dependencies installed. Generate a discovery token, run the command shown below, and leave it running. Scan only networks you are authorized to use.</p><p>The portal address must be reachable from that computer; localhost works only on the server itself. Keep the token private.</p></details>>
           <div id="discovery-token-box" class="device-key-box hidden" role="alert" style="margin-top:.75rem;"></div>
           <p id="discovery-status" role="status" hidden></p>
           <div id="discovered-devices-list" class="table-wrap" style="margin-top:.75rem;"><p class="empty-state">Checking for synced devices...</p></div>

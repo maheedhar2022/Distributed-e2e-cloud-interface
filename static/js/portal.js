@@ -301,9 +301,10 @@ async function loadDiscoveredDevices() {
     if (requestId !== discoveryRequest) return;
     if (!Array.isArray(data.items)) throw new Error("Unexpected discovery response");
     const items = data.items;
-    status.hidden = !data.synced_at && data.scan_status !== "pending";
-    if (data.scan_status === "pending") status.textContent = "Scanning nearby devices… The agent will upload results when the scan finishes.";
-    if (data.synced_at) {
+    status.hidden = false;
+    if (!data.synced_at && data.scan_status !== "pending") status.textContent = data.agent_online ? "Local agent connected. Click Scan nearby devices." : "Local agent offline. Generate a token and run the agent on this Wi-Fi.";
+    if (data.scan_status === "pending") status.textContent = !(Date.now() - Date.parse(data.scan_requested_at) < 90000) ? "Scan timed out. Check the local agent and try again." : data.agent_online ? "Scanning nearby devices. The agent will upload results." : "Scan queued, but the local agent is offline. Start it on this Wi-Fi.";
+    if (data.synced_at && data.scan_status !== "pending") {
       const when = new Date(data.synced_at).toLocaleTimeString();
       status.textContent = data.expired
         ? "Last sync at " + when + " expired. Run the agent on your current Wi-Fi."
@@ -372,17 +373,21 @@ document.getElementById("scan-nearby-btn")?.addEventListener("click", async (eve
   status.hidden = false;
   status.textContent = "Waiting for your local agent to scan and upload results…";
   try {
-    await api("/api/v1/portal/devices/discovered/request-scan", { method: "POST" });
+    const before = await api("/api/v1/portal/devices/discovered");
+    if (!before.agent_online) throw new Error("Local agent offline. Generate a token and run the agent on this Wi-Fi.");
+    const request = await api("/api/v1/portal/devices/discovered/request-scan", { method: "POST" });
     const started = Date.now();
-    const poll = async () => {
-      await loadDiscoveredDevices();
-      if (Date.now() - started < 90000) window.setTimeout(poll, 2500);
-      else status.textContent = "No agent response yet. Check that the local agent is running.";
-    };
-    window.setTimeout(poll, 1500);
+    while (Date.now() - started < 90000) {
+      await new Promise(resolve => window.setTimeout(resolve, 2500));
+      const state = await api("/api/v1/portal/devices/discovered");
+      if (state.scan_request_id !== request.request_id) throw new Error("Scan request was replaced. Try again.");
+      if (state.scan_status === "completed") { await loadDiscoveredDevices(); return; }
+    }
+    throw new Error("Scan timed out. Check that the local agent is running and try again.");
   } catch (error) {
     status.textContent = error.message;
   } finally {
-    window.setTimeout(() => { button.disabled = false; button.textContent = "Scan nearby devices"; }, 5000);
+    button.disabled = false;
+    button.textContent = "Scan nearby devices";
   }
 });

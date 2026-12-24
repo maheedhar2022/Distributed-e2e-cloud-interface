@@ -142,3 +142,30 @@ def test_pending_devices_expire_by_server_time(aws_env):
     assert client.post(url + "/sync", json={"devices": [{"fingerprint": "new"}]}).status_code == 200
     assert client.delete(url + "/new").status_code == 200
     assert client.get(url).get_json()["items"] == []
+
+
+def test_scan_agent_presence_and_matching_completion(aws_env):
+    app = create_app(aws_env["settings"])
+    client = _register_and_login(app)
+    agent = app.test_client()
+    url = "/api/v1/portal/devices/discovered"
+    token = client.post("/api/v1/portal/discovery/token").get_json()["discovery_token"]
+    headers = {"X-Discovery-Token": token}
+    assert client.get(url).get_json()["agent_online"] is False
+    assert agent.get(url + "/scan-request", headers={"X-Discovery-Token": "wrong"}).status_code == 401
+    assert client.get(url).get_json()["agent_online"] is False
+    assert agent.get(url + "/scan-request", headers=headers).get_json()["status"] == "idle"
+    assert client.get(url).get_json()["agent_online"] is True
+    request = client.post(url + "/request-scan").get_json()
+    assert request["status"] == "pending"
+    state = client.get(url).get_json()
+    assert state["scan_request_id"] == request["request_id"]
+    assert state["scan_requested_at"]
+    assert agent.get(url + "/scan-request", headers=headers).get_json()["request_id"] == request["request_id"]
+    assert agent.post(url + "/sync", headers=headers, json={"devices": [], "request_id": "other"}).status_code == 200
+    assert client.get(url).get_json()["scan_status"] == "pending"
+    assert agent.post(url + "/sync", headers=headers, json={"devices": [], "request_id": request["request_id"]}).status_code == 200
+    assert client.get(url).get_json()["scan_status"] == "completed"
+    repo = app.extensions["relaygrid"]["repo"]
+    repo.update_user("wifi@example.test", discovery_agent_seen_at="2000-01-01T00:00:00+00:00")
+    assert client.get(url).get_json()["agent_online"] is False

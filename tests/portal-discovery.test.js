@@ -10,7 +10,7 @@ test("Devices refreshes synced entries, reports missing APIs and ignores stale r
   let active = false;
   const panel = {id: "portal-devices", classList: {toggle: (_, value) => { active = value; }}};
   function element(id) {
-    return elements[id] ??= {dataset: {}, addEventListener() {}, querySelectorAll: () => [],
+    return elements[id] ??= {dataset: {}, addEventListener(type, fn) { this[type] = fn; }, querySelectorAll: () => [],
       replaceChildren() { this.innerHTML = ""; }, value: "", classList: {add() {}, remove() {}, toggle() {}}};
   }
   const pending = [];
@@ -61,8 +61,17 @@ test("Devices refreshes synced entries, reports missing APIs and ignores stale r
   await ctx.load();
   pending.shift()({ok: true, json: async () => ({items: []})});
   await flush();
-  assert.equal(element("discovery-status").hidden, true);
+  assert.equal(element("discovery-status").hidden, false);
+  assert.match(element("discovery-status").textContent, /agent offline/i);
   assert.match(element("discovered-devices-list").innerHTML, /No nearby/);
+  await ctx.load();
+  pending.shift()({ok: true, json: async () => ({items: [], scan_status: "pending", scan_requested_at: new Date().toISOString(), agent_online: true, synced_at: "2026-01-01T00:00:00Z"})});
+  await flush();
+  assert.match(element("discovery-status").textContent, /Scanning nearby/);
+  await ctx.load();
+  pending.shift()({ok: true, json: async () => ({items: [], scan_status: "pending", scan_requested_at: "2020-01-01T00:00:00Z", agent_online: false})});
+  await flush();
+  assert.match(element("discovery-status").textContent, /timed out/i);
   await ctx.load();
   pending.shift()({ok: true, json: async () => ({items: [], synced_at: "2026-01-01T00:00:00Z", expired: true})});
   await flush();
@@ -71,4 +80,15 @@ test("Devices refreshes synced entries, reports missing APIs and ignores stale r
   ctx.openPanel("overview");
   await ctx.load();
   assert.equal(pending.length, 0);
+  const button = element("scan-nearby-btn");
+  ctx.fetch = async () => ({ok: true, json: async () => ({agent_online: false})});
+  await button.click({currentTarget: button});
+  assert.match(element("discovery-status").textContent, /agent offline/i);
+  assert.equal(button.disabled, false);
+  let reads = 0;
+  ctx.window.setTimeout = fn => fn();
+  ctx.fetch = async url => ({ok: true, json: async () => url.endsWith("/request-scan") ? {request_id: "r1"} : ++reads === 1 ? {agent_online: true} : reads === 2 ? {scan_request_id: "r1", scan_status: "completed"} : {items: [{name: "Test device"}], synced_at: new Date().toISOString()}});
+  await button.click({currentTarget: button});
+  assert.equal(button.disabled, false);
+  assert.match(element("discovered-devices-list").innerHTML, /Test device/);
 });
