@@ -21,7 +21,7 @@
           <p>Use HTTPS on a remote server. A localhost address only works on the same computer.</p>
         </details>
         <div class="portal-card" style="margin-bottom:1.25rem;">
-          <div class="portal-card-heading"><div><h3>Nearby Wi-Fi devices (auto-discovery)</h3><p>Run the agent again after changing Wi-Fi. Pending devices come from the latest sync and expire after 5 minutes. Registered devices stay in your account.</p></div><button class="portal-secondary" type="button" id="gen-discovery-token-btn">Generate discovery token</button></div>
+          <div class="portal-card-heading"><div><h3>Nearby Wi-Fi devices</h3><p>Keep the local agent running to scan on request. It only connects out to this server; no router ports are needed.</p></div><div><button class="portal-secondary" type="button" id="scan-nearby-btn">Scan nearby devices</button> <button class="portal-secondary" type="button" id="gen-discovery-token-btn">Generate discovery token</button></div></div>
           <div id="discovery-token-box" class="device-key-box hidden" role="alert" style="margin-top:.75rem;"></div>
           <p id="discovery-status" role="status" hidden></p>
           <div id="discovered-devices-list" class="table-wrap" style="margin-top:.75rem;"><p class="empty-state">Checking for synced devices...</p></div>

@@ -298,7 +298,8 @@ async function loadDiscoveredDevices() {
     if (requestId !== discoveryRequest) return;
     if (!Array.isArray(data.items)) throw new Error("Unexpected discovery response");
     const items = data.items;
-    status.hidden = !data.synced_at;
+    status.hidden = !data.synced_at && data.scan_status !== "pending";
+    if (data.scan_status === "pending") status.textContent = "Scanning nearby devices… The agent will upload results when the scan finishes.";
     if (data.synced_at) {
       const when = new Date(data.synced_at).toLocaleTimeString();
       status.textContent = data.expired
@@ -359,4 +360,26 @@ document.getElementById("gen-discovery-token-btn")?.addEventListener("click", as
     box.innerHTML = `${safe(res.notice)}<code>${safe(cmd)}</code>`;
     notice("Discovery token generated. Run the command on your Wi-Fi computer.");
   } catch (e) { notice(e.message, true); }
+});
+document.getElementById("scan-nearby-btn")?.addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  const status = document.getElementById("discovery-status");
+  button.disabled = true;
+  button.textContent = "Scanning…";
+  status.hidden = false;
+  status.textContent = "Waiting for your local agent to scan and upload results…";
+  try {
+    await api("/api/v1/portal/devices/discovered/request-scan", { method: "POST" });
+    const started = Date.now();
+    const poll = async () => {
+      await loadDiscoveredDevices();
+      if (Date.now() - started < 90000) window.setTimeout(poll, 2500);
+      else status.textContent = "No agent response yet. Check that the local agent is running.";
+    };
+    window.setTimeout(poll, 1500);
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    window.setTimeout(() => { button.disabled = false; button.textContent = "Scan nearby devices"; }, 5000);
+  }
 });

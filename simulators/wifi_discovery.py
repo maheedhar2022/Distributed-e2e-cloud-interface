@@ -404,11 +404,20 @@ def send_udp_beacon(name: str, device_id: str, port: int = DEFAULT_BEACON_PORT, 
         sock.close()
 
 
-def sync_to_portal(api_base: str, token: str, devices: List[Dict[str, Any]]) -> Dict[str, Any]:
+def poll_scan_request(api_base: str, token: str) -> Dict[str, Any]:
+    response = requests.get(
+        api_base.rstrip("/") + "/api/v1/portal/devices/discovered/scan-request",
+        headers={"X-Discovery-Token": token}, timeout=10,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def sync_to_portal(api_base: str, token: str, devices: List[Dict[str, Any]], request_id: Optional[str] = None) -> Dict[str, Any]:
     url = api_base.rstrip("/") + "/api/v1/portal/devices/discovered/sync"
     resp = requests.post(
         url,
-        json={"devices": devices},
+        json={"devices": devices, **({"request_id": request_id} if request_id else {})},
         headers={"X-Discovery-Token": token, "Content-Type": "application/json"},
         timeout=10,
     )
@@ -423,7 +432,7 @@ def main() -> None:
     parser.add_argument("--scan-subnet", action="store_true", help="Perform a fast /24 ping sweep before reading ARP")
     parser.add_argument("--beacon-port", type=int, default=DEFAULT_BEACON_PORT)
     parser.add_argument("--beacon-timeout", type=float, default=3.0)
-    parser.add_argument("--watch", type=int, default=0, help="Repeat discovery every N seconds (0 = single run)")
+    parser.add_argument("--watch", type=int, default=0, help="Poll the portal for scan requests every N seconds (0 = scan once)")
     parser.add_argument("--dry-run", action="store_true", help="Print discovered devices without syncing to portal")
     parser.add_argument("--broadcast-test", metavar="NAME", help="Broadcast a test IoT beacon on the Wi-Fi and exit")
     args = parser.parse_args()
@@ -438,6 +447,13 @@ def main() -> None:
         parser.error("--token (or APEX_DISCOVERY_TOKEN) is required unless --dry-run is set.")
 
     while True:
+        request_id = None
+        if args.watch > 0:
+            request = poll_scan_request(args.api_url, args.token)
+            if request.get("status") != "pending":
+                time.sleep(max(2, args.watch))
+                continue
+            request_id = request.get("request_id")
         beacons = listen_udp_beacons(port=args.beacon_port, timeout_sec=args.beacon_timeout)
         arp_devices = discover_arp_devices(do_sweep=args.scan_subnet)
         merged: Dict[str, Dict[str, Any]] = {d["fingerprint"]: d for d in arp_devices}
@@ -449,12 +465,11 @@ def main() -> None:
         if args.dry_run:
             print(json.dumps(discovered, indent=2))
         else:
-            res = sync_to_portal(args.api_url, args.token, discovered)
+            res = sync_to_portal(args.api_url, args.token, discovered, request_id=request_id)
             print(json.dumps(res, indent=2))
 
         if args.watch <= 0:
             break
-        time.sleep(args.watch)
 
 
 if __name__ == "__main__":

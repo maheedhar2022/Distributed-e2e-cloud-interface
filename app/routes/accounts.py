@@ -371,9 +371,45 @@ def list_discovered_devices_api():
     discovered = (user.get("discovered_devices") or {}) if current else {}
     items = sorted(discovered.values(), key=lambda x: x.get("last_seen", ""), reverse=True)
     synced_at = user.get("discovery_synced_at")
-    response = jsonify(items=items, synced_at=synced_at, expired=bool(synced_at and not current))
+    response = jsonify(items=items, synced_at=synced_at, expired=bool(synced_at and not current),
+                       scan_status=user.get("discovery_scan_status", "idle"))
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@account_bp.route("/api/v1/portal/devices/discovered/request-scan", methods=["POST"])
+def request_discovery_scan_api():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    if not user.get("discovery_token_hash"):
+        return jsonify({"error": "Generate a discovery token and connect an agent first."}), 409
+    now = datetime.now(timezone.utc)
+    previous = user.get("discovery_scan_requested_at")
+    try:
+        if previous and now - datetime.fromisoformat(previous) < timedelta(seconds=30):
+            return jsonify({"error": "Please wait before requesting another scan."}), 429
+    except (TypeError, ValueError):
+        pass
+    request_id = f"scan-{secrets.token_urlsafe(12)}"
+    _repo().update_user(user["email"], discovery_scan_request_id=request_id,
+                        discovery_scan_requested_at=now.isoformat(), discovery_scan_status="pending")
+    return jsonify(status="pending", request_id=request_id), 202
+
+
+@account_bp.route("/api/v1/portal/devices/discovered/scan-request", methods=["GET"])
+def poll_discovery_scan_api():
+    supplied = request.headers.get("X-Discovery-Token", "").strip()
+    if not supplied:
+        return jsonify({"error": "Unauthorized"}), 401
+    token_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+    user = _repo().get_user_by_discovery_token(token_hash)
+    if not user or user.get("status") != "active" or not hmac.compare_digest(token_hash, str(user.get("discovery_token_hash", ""))):
+        return jsonify({"error": "Unauthorized"}), 401
+    request_id = user.get("discovery_scan_request_id")
+    if user.get("discovery_scan_status") != "pending" or not request_id:
+        return jsonify(status="idle"), 200
+    return jsonify(status="pending", request_id=request_id), 200
 
 
 @account_bp.route("/api/v1/portal/devices/discovered/sync", methods=["POST"])
@@ -419,7 +455,11 @@ def sync_discovered_devices_api():
     if raw_devices and not discovered:
         return _error("No valid device fingerprints supplied.")
 
-    repo.update_user(user["email"], discovered_devices=discovered, discovery_synced_at=now_iso)
+    update = {"discovered_devices": discovered, "discovery_synced_at": now_iso}
+    request_id = body.get("request_id")
+    if request_id and request_id == user.get("discovery_scan_request_id"):
+        update["discovery_scan_status"] = "completed"
+    repo.update_user(user["email"], **update)
     return jsonify({"synced": len(discovered), "total_discovered": len(discovered)}), 200
 
 
