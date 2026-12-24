@@ -2,8 +2,11 @@
   const get = id => document.getElementById("weather-" + id);
   const city = get("city"), device = get("device"), status = get("status");
   let observation, eventId;
+  let locked = false;
   function lock(busy) {
+    locked = busy;
     for (const field of [city, device, get("fetch"), get("send")]) field.disabled = busy;
+    get("send").disabled = locked || !device.value;
   }
   function clear() {
     observation = null;
@@ -11,7 +14,8 @@
     status.textContent = "";
   }
   city.oninput = clear;
-  device.onchange = () => { get("find").hidden = true; };
+  device.onchange = () => { get("find").hidden = true; get("send").disabled = locked || !device.value; };
+  device.onchange();
   get("form").onsubmit = async event => {
     event.preventDefault();
     clear();

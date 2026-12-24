@@ -43,6 +43,7 @@
     const n = read().length;
     get("buffer-count").textContent = n + " pending on this browser · " + (navigator.onLine ? "Network available" : "Offline");
     reconnect.disabled = busy || !n || !navigator.onLine;
+    submit.disabled = busy || !get("sim-device").value;
     const delayed = scenario.value === "delayed";
     get("delay-field").hidden = !delayed;
     get("sim-delay").disabled = !delayed;

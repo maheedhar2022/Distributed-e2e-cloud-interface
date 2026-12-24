@@ -52,7 +52,7 @@ button.event-code{background:transparent;border:none;text-align:left;padding:5px
 .sensor-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:14px}
 .sensor-fields label{display:grid;gap:7px;min-width:0}
 .sensor-fields [hidden]{display:none}
-.sensor-fields input,#simulation input{padding:10px;background:transparent;color:inherit;border:1px solid #bbb8ce;border-radius:9px;min-width:0;width:100%}
+.sensor-fields input:not([type="checkbox"]),.sensor-fields select,#simulation input{padding:10px;background:transparent;color:inherit;border:1px solid #bbb8ce;border-radius:9px;min-width:0;width:100%}
 #simulation input{width:76px}
 .request-box{margin:16px 0;text-align:left;overflow-wrap:anywhere}
 .request-box summary{cursor:pointer;font-size:14px;font-weight:600;margin-bottom:10px}
@@ -80,3 +80,10 @@ button.event-code{background:transparent;border:none;text-align:left;padding:5px
 .connection-guide summary{font-weight:600;cursor:pointer}
 .connection-guide code{display:block;padding:12px;background:#20213a;color:#eeeaff;border-radius:8px;overflow-wrap:anywhere}
 @media(max-width:680px){.dashboard-welcome{align-items:flex-start;flex-direction:column}.welcome-action{width:100%}}
+.settings-form input[type="checkbox"]{width:1rem;height:1rem;min-height:0;padding:0;margin:0;flex:0 0 auto;accent-color:#6044df}
+.settings-form label{font-size:13px}
+@media(max-width:980px){.simulator-layout{grid-template-columns:1fr}}
+.portal-section-heading p,.portal-card-heading p,.simulator-form>p,.empty-state{font-size:13px;line-height:1.5;color:#575369}
+.dark .portal-section-heading p,.dark .portal-card-heading p,.dark .simulator-form>p,.dark .empty-state{color:#d1cddd}
+.dark .portal-page select { background: #292f47 !important; color: #e8eaff !important; border-color: #41485f !important; }
+.dark .portal-page .portal-card th { background: #292f47 !important; color: #d1cddd !important; }

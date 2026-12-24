@@ -6,6 +6,7 @@ const path = require("node:path");
 
 test("Devices refreshes synced entries, reports missing APIs and ignores stale responses", async () => {
   const elements = {};
+  const setupLinks = [{}, {}];
   let active = false;
   const panel = {id: "portal-devices", classList: {toggle: (_, value) => { active = value; }}};
   function element(id) {
@@ -17,7 +18,7 @@ test("Devices refreshes synced entries, reports missing APIs and ignores stale r
     URL, AbortSignal, location: {origin: "https://example.test"},
     document: {getElementById: element, addEventListener() {},
       querySelector: selector => selector === "#portal-devices.active" && active,
-      querySelectorAll: selector => selector === ".portal-panel" ? [panel] : []},
+      querySelectorAll: selector => selector === ".portal-panel" ? [panel] : selector === "[data-open-devices]" ? setupLinks : []},
     window: {addEventListener() {}}, navigator: {onLine: true}, Hub: {flow() {}},
     performance, setTimeout() {}, clearTimeout() {},
     fetch: async url => {
@@ -25,7 +26,23 @@ test("Devices refreshes synced entries, reports missing APIs and ignores stale r
       return {ok: true, json: async () => ({items: [], status: "online"})};
     }
   };
+  ctx.Option = function(label, value) { this.value = value; };
+  ctx.Event = function(type) { this.type = type; };
+  for (const id of ["weather-device", "sim-device"]) element(id).dispatchEvent = event => { element(id).lastEvent = event.type; };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../static/js/portal.js"), "utf8"), ctx);
+  ctx.renderDevices();
+  assert.ok(setupLinks.every(link => link.hidden === false));
+  assert.equal(element("weather-device").lastEvent, "change");
+  assert.equal(element("sim-device").lastEvent, "change");
+  vm.runInNewContext('state.devices = [{device_id: "dev", device_name: "Dev", status: "active"}]; renderDevices();', ctx);
+  assert.ok(setupLinks.every(link => link.hidden));
+  vm.runInNewContext('state.devices = [{device_id: "dev", status: "inactive"}]; renderDevices();', ctx);
+  assert.ok(setupLinks.every(link => link.hidden === false));
+  assert.equal(element("ingest-address").textContent, "https://example.test/api/v1/events");
+  assert.match(ctx.ingestAddress("http://example.test"), /Configure HTTPS/);
+  assert.match(ctx.ingestAddress("http://localhost.evil.test"), /Configure HTTPS/);
+  assert.equal(ctx.ingestAddress("http://localhost:5000"), "http://localhost:5000/api/v1/events");
+  assert.equal(ctx.ingestAddress("http://[::1]:5000"), "http://[::1]:5000/api/v1/events");
   const flush = () => new Promise(resolve => setImmediate(resolve));
   await flush();
   assert.equal(pending.length, 0);

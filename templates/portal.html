@@ -47,7 +47,8 @@
           <div id="weather-values" class="flow"></div>
           <div class="tools"><label for="weather-device">Active device</label>
             <select class="tool" id="weather-device"></select>
-            <button class="portal-primary" id="weather-send">Send to RelayGrid</button>
+            <button class="portal-primary" id="weather-send" disabled>Send to RelayGrid</button>
+            <button type="button" class="tool" data-open="devices" data-open-devices>Add or activate a device</button>
             <button class="tool" id="weather-find" hidden>Find in Events</button>
           </div>
           <p>Use a dedicated weather device. Older observations can be flagged as delayed.</p>
@@ -61,7 +62,7 @@
             <label>Battery (%)<input type="number" id="sim-battery" min="0" max="100" step="0.1" value="95" required></label>
             <label id="delay-field" hidden>Delay (seconds)<input type="number" id="sim-delay" min="1" max="86400" value="300" required></label>
           </div>
-          <button class="portal-primary" type="submit">Send test update →</button><p>Offline tests stay in this browser until you reconnect. Use synthetic data only.</p></form><aside class="simulator-explainer"><h3>Device connection</h3><p id="buffer-count" role="status"></p><button class="tool" id="reconnect" disabled>Reconnect and send</button><p id="delivery" role="status"></p><details class="request-box" open><summary>API request</summary><code id="request-path"></code><pre id="request-body"></pre></details>
+          <button class="portal-primary" type="submit" disabled>Send test update →</button><button type="button" class="tool" data-open="devices" data-open-devices>Add or activate a device</button><p>Offline tests stay in this browser until you reconnect. Use synthetic data only.</p></form><aside class="simulator-explainer"><h3>Device connection</h3><p id="buffer-count" role="status"></p><button class="tool" id="reconnect" disabled>Reconnect and send</button><p id="delivery" role="status"></p><details class="request-box" open><summary>API request</summary><code id="request-path"></code><pre id="request-body"></pre></details>
           <details class="request-box"><summary>Last response</summary><pre id="response-body">No requests sent yet.</pre></details>
           <button type="button" id="view-delivery" class="tool" hidden>Find in Events</button>
           <span class="simulator-art">↗</span><h3>What happens next?</h3><ol><li>RelayGrid checks the update.</li><li>Good updates go to the processing queue.</li><li>The service records the result.</li><li>You can see the result in Events and Alerts.</li></ol></aside></div>
