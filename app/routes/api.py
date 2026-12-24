@@ -94,7 +94,7 @@ def _rate_arg(body: Dict[str, Any], name: str, default: float = 0.0) -> float:
 @api_bp.route("/health", methods=["GET"])
 def health_check():
     """Public liveness response; keep infrastructure diagnostics private."""
-    response = jsonify(status="ok")
+    response = jsonify(status="healthy")
     response.headers["Cache-Control"] = "no-store"
     return response, 200
 
