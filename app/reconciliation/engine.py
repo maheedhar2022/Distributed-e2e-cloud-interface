@@ -321,6 +321,16 @@ class ReconciliationEngine:
         if owner_user_id:
             self.repo.save_local_device(event.device_id)
 
+        handler_result = self._dispatch_event(event, now_iso, owner_user_id)
+        self.repo.events_table.update_item(
+            Key={"event_id": event.event_id},
+            UpdateExpression="SET event_handler = :handler, handler_result = :result",
+            ExpressionAttributeValues=to_ddb({
+                ":handler": event.event_type,
+                ":result": handler_result,
+            }),
+        )
+
         if filled_gap:
             self.repo.record_audit_log(
                 category="RECONCILIATION",
@@ -396,7 +406,45 @@ class ReconciliationEngine:
             "open_gaps_after": open_gaps_count,
             "delay_seconds": round(delay_seconds, 2),
             "latency_ms": round(latency_ms, 2),
+            "event_handler": event.event_type,
+            "handler_result": handler_result,
         }
+
+    def _dispatch_event(self, event: EventEnvelope, now_iso: str, owner_user_id: Optional[str]) -> Dict[str, Any]:
+        handlers = {
+            "telemetry": self._handle_telemetry,
+            "heartbeat": self._handle_heartbeat,
+            "alert": self._handle_alert,
+            "diagnostic": self._handle_diagnostic,
+        }
+        return handlers[event.event_type](event, now_iso, owner_user_id)
+
+    def _handle_telemetry(self, event: EventEnvelope, now_iso: str, owner_user_id: Optional[str]) -> Dict[str, Any]:
+        return {"status": "recorded", "recorded_at": now_iso}
+
+    def _handle_heartbeat(self, event: EventEnvelope, now_iso: str, owner_user_id: Optional[str]) -> Dict[str, Any]:
+        self.repo.device_table.update_item(
+            Key={"device_id": event.device_id},
+            UpdateExpression="SET device_status = :online, last_heartbeat_at = :at",
+            ExpressionAttributeValues=to_ddb({":online": "online", ":at": now_iso}),
+        )
+        return {"status": "online", "last_heartbeat_at": now_iso}
+
+    def _handle_alert(self, event: EventEnvelope, now_iso: str, owner_user_id: Optional[str]) -> Dict[str, Any]:
+        self.repo.record_audit_log(
+            category="DEVICE_ALERT", action="ALERT_RECEIVED",
+            message=f"Device {event.device_id} reported an alert", event_id=event.event_id,
+            device_id=event.device_id, details={"payload": event.payload.model_dump(), "user_id": owner_user_id},
+        )
+        return {"status": "alert_recorded", "recorded_at": now_iso}
+
+    def _handle_diagnostic(self, event: EventEnvelope, now_iso: str, owner_user_id: Optional[str]) -> Dict[str, Any]:
+        self.repo.record_audit_log(
+            category="DEVICE_DIAGNOSTIC", action="DIAGNOSTIC_RECEIVED",
+            message=f"Device {event.device_id} submitted diagnostics", event_id=event.event_id,
+            device_id=event.device_id, details={"payload": event.payload.model_dump(), "user_id": owner_user_id},
+        )
+        return {"status": "diagnostic_recorded", "recorded_at": now_iso}
 
     def _evaluate_user_alert_rules(
         self, owner_user_id: str, event: EventEnvelope, delay_seconds: float
