@@ -26,6 +26,8 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 Keep PowerShell open and visit [RelayGrid on your computer](http://127.0.0.1:8000/).
 
+For a single sensor reading, [run the Java client](docs/developer-guide.md#send-one-reading-with-java) on a device with JDK 17 or newer.
+
 ### Simulate a connection outage
 
 1. Create an account and sign in. In **Devices**, add a device named `Truck sensor`.
