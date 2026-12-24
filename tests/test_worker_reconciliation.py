@@ -2,6 +2,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import pytest
+from botocore.exceptions import ClientError
 
 from app.reconciliation.engine import PayloadValidationError, ReconciliationEngine
 from app.schemas.examples import VALID_EVENT_EXAMPLE
@@ -29,6 +30,11 @@ def _fresh_event(**overrides):
     return base
 
 
+def _raw_archive(s3, event):
+    key = f"raw/{event['device_id']}/{event['event_id']}.json"
+    return s3.s3.get_object(Bucket=s3.bucket, Key=key)["Body"].read()
+
+
 def test_idempotent_duplicate_preserves_original_event(aws_env):
     engine, repo, s3, _ = _build_engine(aws_env)
     evt = _fresh_event(event_id="evt-dup-test-0001", sequence_number=1)
@@ -36,12 +42,16 @@ def test_idempotent_duplicate_preserves_original_event(aws_env):
     res1 = engine.process_event(evt, receive_count=1)
     assert res1["outcome"] == "PROCESSED"
 
+    original = _raw_archive(s3, evt)
+    assert json.loads(original)["payload"]["temperature_c"] == 23.4
+
     # Re-deliver with modified temperature in duplicate attempt — original must NOT be overwritten
     dup_evt = {**evt, "payload": {**evt["payload"], "temperature_c": 99.9}}
     res2 = engine.process_event(dup_evt, receive_count=2)
     assert res2["outcome"] == "DUPLICATE"
     assert res2["duplicate_number"] == 1
     assert res2["payload_changed"] is True
+    assert _raw_archive(s3, evt) == original
 
     # Third duplicate with identical payload
     res3 = engine.process_event(evt, receive_count=3)
@@ -178,14 +188,113 @@ def test_worker_crash_recovery_before_and_after_commit(aws_env):
     res = engine.process_event(evt_before, receive_count=2)
     assert res["outcome"] == "PROCESSED"
 
-    # Crash after commit (before SQS delete) -> retry is idempotently treated as DUPLICATE
+    # A claim is not a completed reconciliation. Resume the same decimal-valued payload.
     evt_after = _fresh_event(event_id="evt-crash-after-2", sequence_number=2)
     with pytest.raises(RuntimeError):
         engine.process_event(evt_after, simulate_crash_after_commit=True)
-    assert repo.get_event("evt-crash-after-2") is not None
+    assert repo.get_event(evt_after["event_id"])["status"] == "PROCESSING"
+    assert repo.get_device(evt_after["device_id"])["last_sequence"] == 1
 
     res_retry = engine.process_event(evt_after, receive_count=2)
-    assert res_retry["outcome"] == "DUPLICATE"
+    assert res_retry["outcome"] == "PROCESSED"
+    stored = repo.get_event(evt_after["event_id"])
+    assert stored["status"] == "PROCESSED" and stored["duplicate_count"] == 0
+    assert stored["reconciliation_status"] == "RECONCILED"
+    assert repo.get_device(evt_after["device_id"])["last_sequence"] == 2
+    records = [r for r in repo.list_reconciliations() if r["event_id"] == evt_after["event_id"]]
+    assert [r["outcome"] for r in records] == ["PROCESSED"]
+    assert engine.process_event(evt_after, receive_count=3)["outcome"] == "DUPLICATE"
+    assert repo.get_device(evt_after["device_id"])["total_events"] == 2
+    following = engine.process_event(_fresh_event(event_id="evt-after-recovery", sequence_number=3))
+    assert following["missing_sequences"] == []
+
+
+def test_conflicting_delivery_cannot_archive_an_incomplete_claim(aws_env):
+    engine, repo, s3, _ = _build_engine(aws_env)
+    event = _fresh_event(event_id="evt-pending-archive", payload={"temperature_c": 23.4})
+    with pytest.raises(RuntimeError):
+        engine.process_event(event, simulate_crash_after_commit=True)
+    changed = {**event, "payload": {"temperature_c": 99.9}}
+    assert engine.process_event(changed)["outcome"] == "DUPLICATE"
+    assert repo.get_event(event["event_id"])["status"] == "PROCESSING"
+    assert s3.s3.list_objects_v2(Bucket=s3.bucket, Prefix="raw/")["KeyCount"] == 0
+    assert engine.process_event(event, receive_count=2)["outcome"] == "PROCESSED"
+    assert json.loads(_raw_archive(s3, event))["payload"]["temperature_c"] == 23.4
+    assert engine.process_event(event)["payload_changed"] is False
+
+
+def test_cancelled_transaction_leaves_only_claim_and_archive(aws_env, monkeypatch):
+    engine, repo, s3, _ = _build_engine(aws_env)
+    event = _fresh_event(event_id="evt-transaction-retry", sequence_number=1)
+    transact = repo.ddb_client.transact_write_items
+
+    def reject_attempt(**kwargs):
+        # Fail one condition inside the actual DynamoDB transaction.
+        kwargs["TransactItems"][2]["Put"]["ConditionExpression"] = "attribute_exists(attempt_id)"
+        return transact(**kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repo.ddb_client, "transact_write_items", reject_attempt)
+        with pytest.raises(ClientError, match="TransactionCanceledException"):
+            engine.process_event(event)
+    assert repo.get_event(event["event_id"])["status"] == "PROCESSING"
+    assert repo.get_device(event["device_id"]) is None
+    assert not repo.list_attempts(event_id=event["event_id"])
+    assert not repo.list_reconciliations()
+    archived = _raw_archive(s3, event)
+    assert engine.process_event(event, receive_count=2)["outcome"] == "PROCESSED"
+    assert _raw_archive(s3, event) == archived
+    assert repo.get_device(event["device_id"])["total_events"] == 1
+    assert len(repo.list_reconciliations()) == 1
+
+
+def test_archive_failure_leaves_recoverable_claim(aws_env, monkeypatch):
+    engine, repo, s3, _ = _build_engine(aws_env)
+    event = _fresh_event(event_id="evt-archive-retry", sequence_number=1)
+    with monkeypatch.context() as patch:
+        def fail(**kwargs):
+            assert kwargs["IfNoneMatch"] == "*"
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
+        patch.setattr(s3.s3, "put_object", fail)
+        with pytest.raises(ClientError, match="AccessDenied"):
+            engine.process_event(event)
+    assert repo.get_event(event["event_id"])["status"] == "PROCESSING"
+    assert repo.get_device(event["device_id"]) is None
+    assert engine.process_event(event, receive_count=2)["outcome"] == "PROCESSED"
+
+
+def test_recovery_race_only_commits_device_state_once(aws_env, monkeypatch):
+    engine, repo, s3, _ = _build_engine(aws_env)
+    other, _, _, _ = _build_engine(aws_env)
+    event = _fresh_event(event_id="evt-recovery-race", sequence_number=1)
+    commit = repo.commit_reconciliation
+
+    def finish_on_other_worker(*args):
+        # Both workers see PROCESSING before either one commits.
+        assert other.process_event(event, receive_count=2)["outcome"] == "PROCESSED"
+        return commit(*args)
+
+    monkeypatch.setattr(repo, "commit_reconciliation", finish_on_other_worker)
+    assert engine.process_event(event)["outcome"] == "DUPLICATE"
+    assert repo.get_device(event["device_id"])["total_events"] == 1
+    assert repo.get_event(event["event_id"])["status"] == "PROCESSED"
+    assert sorted(r["outcome"] for r in repo.list_reconciliations()) == ["DUPLICATE", "PROCESSED"]
+
+
+def test_retry_after_s3_precondition_failure(aws_env, monkeypatch):
+    engine, repo, s3, _ = _build_engine(aws_env)
+    event = _fresh_event(event_id="evt-archive-existing", sequence_number=1)
+    s3.archive_raw_event(event["device_id"], event["event_id"], event)
+    original = _raw_archive(s3, event)
+    with monkeypatch.context() as patch:
+        def already_archived(**kwargs):
+            assert kwargs["IfNoneMatch"] == "*"
+            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+
+        patch.setattr(s3.s3, "put_object", already_archived)
+        assert engine.process_event(event)["outcome"] == "PROCESSED"
+    assert repo.get_event(event["event_id"])["s3_uri"].endswith("/evt-archive-existing.json")
+    assert _raw_archive(s3, event) == original
 
 
 def test_sqs_dlq_redrive_and_sns_alerting(aws_env):

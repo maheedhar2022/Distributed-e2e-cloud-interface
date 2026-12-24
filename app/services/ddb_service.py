@@ -7,6 +7,7 @@ from app.config import Settings
 from app.services.local_accounts import LocalAccounts
 from app.services.aws_clients import AWSClientBundle
 from boto3.dynamodb.conditions import Attr, Key
+from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 
@@ -37,6 +38,7 @@ class DynamoDBRepository:
 
     def __init__(self, clients: AWSClientBundle, settings: Settings) -> None:
         self.settings = settings
+        self.ddb_client = clients.dynamodb_client
         self.events_table = clients.dynamodb.Table(settings.ddb_events_table)
         self.device_table = clients.dynamodb.Table(settings.ddb_device_state_table)
         self.attempts_table = clients.dynamodb.Table(settings.ddb_attempts_table)
@@ -283,6 +285,35 @@ class DynamoDBRepository:
         )
         items.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
         return items[:limit]
+
+    def commit_reconciliation(self, event_id, outcome, device_update, attempt, reconciliation):
+        """Finalize once. A cancelled transaction must leave the claim resumable."""
+        serializer = TypeSerializer()
+
+        def attributes(fields):
+            return {name: serializer.serialize(value) for name, value in to_ddb(fields).items()}
+
+        names = {f"#f{i}": name for i, name in enumerate(outcome)}
+        values = {f":v{i}": value for i, value in enumerate(outcome.values())}
+        clauses = [f"#f{i} = :v{i}" for i in range(len(names))]
+        self.ddb_client.transact_write_items(TransactItems=[
+            {"Update": {
+                "TableName": self.events_table.name,
+                "Key": attributes({"event_id": event_id}),
+                "ConditionExpression": "#state = :processing",
+                "UpdateExpression": "SET " + ", ".join(clauses),
+                "ExpressionAttributeNames": {**names, "#state": "status"},
+                "ExpressionAttributeValues": attributes({**values, ":processing": "PROCESSING"}),
+            }},
+            {"Update": {
+                **device_update,
+                "TableName": self.device_table.name,
+                "Key": attributes(device_update["Key"]),
+                "ExpressionAttributeValues": attributes(device_update["ExpressionAttributeValues"]),
+            }},
+            {"Put": {"TableName": self.attempts_table.name, "Item": attributes(attempt)}},
+            {"Put": {"TableName": self.reconciliations_table.name, "Item": attributes(reconciliation)}},
+        ])
 
     def get_event(self, event_id: str, owner_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         resp = self.events_table.get_item(Key={"event_id": event_id})

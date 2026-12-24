@@ -2,6 +2,8 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from botocore.exceptions import ClientError
+
 from app.config import Settings
 from app.services.aws_clients import AWSClientBundle
 
@@ -13,18 +15,25 @@ class S3ArchiveService:
         self.s3 = clients.s3
         self.bucket = settings.s3_bucket_name
 
-    def _put_json(self, key: str, data: Dict[str, Any]) -> str:
+    def _put_json(self, key: str, data: Dict[str, Any], **conditions: str) -> str:
         self.s3.put_object(
             Bucket=self.bucket,
             Key=key,
             Body=json.dumps(data, default=str).encode("utf-8"),
             ContentType="application/json",
+            **conditions,
         )
         return f"s3://{self.bucket}/{key}"
 
     def archive_raw_event(self, device_id: str, event_id: str, event_data: Dict[str, Any]) -> str:
         key = f"raw/{device_id}/{event_id}.json"
-        return self._put_json(key, event_data)
+        # A retry after an interrupted finalization may find the original already archived.
+        try:
+            return self._put_json(key, event_data, IfNoneMatch="*")
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] not in {"PreconditionFailed", "412"}:
+                raise
+            return f"s3://{self.bucket}/{key}"
 
     def archive_rejected_event(
         self, rejection_id: str, raw_payload: Any, reason: str

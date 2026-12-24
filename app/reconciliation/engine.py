@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -10,7 +11,7 @@ from app.schemas.events import EventEnvelope
 from app.schemas.json_schema import validate_event_payload
 from app.services.alert_delivery import dispatch_user_alert
 from app.services.alert_rules import evaluate_rules
-from app.services.ddb_service import DynamoDBRepository, to_ddb
+from app.services.ddb_service import DynamoDBRepository, from_ddb, to_ddb
 from app.services.s3_service import S3ArchiveService
 from app.services.sns_service import SNSAlertService
 
@@ -95,16 +96,11 @@ class ReconciliationEngine:
         owner_user_id = (event.metadata or {}).get("_owner_user_id")
         metadata = event.metadata or {}
 
-        # 2. Deterministic S3 raw archival (safe under retries)
-        s3_uri = self.s3.archive_raw_event(
-            event.device_id, event.event_id, event.model_dump(mode="json")
-        )
-
         if simulate_crash_before_commit:
             self._record_attempt(event.event_id, attempt_id, receive_count, "FAILED_CRASH_BEFORE_COMMIT", now_iso, latency_ms, owner_user_id)
             raise RuntimeError("Simulated worker crash before DynamoDB commit")
 
-        # 3. Conditional insert into relaygrid-events (atomic idempotency gate)
+        # 2. Conditional insert into relaygrid-events (atomic idempotency gate)
         # Lock prevents Moto's in-memory DynamoDB backend from racing during copy.deepcopy().
         event_record = to_ddb(
             {
@@ -118,9 +114,7 @@ class ReconciliationEngine:
                 "sequence_number": event.sequence_number,
                 "payload": event.payload.model_dump(),
                 "metadata": metadata,
-                "s3_uri": s3_uri,
                 "ingested_at": ingested_at.isoformat(),
-                "processed_at": now_iso,
                 "processing_latency_ms": round(latency_ms, 2),
                 "delay_seconds": round(delay_seconds, 2),
                 "clock_skew_seconds": clock_skew_seconds,
@@ -171,6 +165,22 @@ class ReconciliationEngine:
         owner_user_id: Optional[str],
         simulate_crash_after_commit: bool,
     ) -> Dict[str, Any]:
+        def duplicate():
+            return self._handle_duplicate(
+                event=event,
+                attempt_id=attempt_id,
+                receive_count=receive_count,
+                now_iso=now_iso,
+                ingested_at_iso=ingested_at.isoformat(),
+                latency_ms=latency_ms,
+                is_delayed=is_delayed,
+                delay_seconds=delay_seconds,
+                clock_skew_seconds=clock_skew_seconds,
+                window_status=window_status,
+                window_seconds=window_seconds,
+                owner_user_id=owner_user_id,
+            )
+
         inserted = False
         try:
             self.repo.events_table.put_item(
@@ -184,29 +194,27 @@ class ReconciliationEngine:
                     Key={"event_id": event.event_id},
                     ConsistentRead=True,
                 ).get("Item") or {}
+                if not existing:
+                    raise
                 same_event = (
-                    existing.get("schema_version") == event.schema_version
+                    existing.get("owner_user_id") == owner_user_id
+                    and existing.get("schema_version") == event.schema_version
                     and existing.get("device_id") == event.device_id
                     and existing.get("event_type") == event.event_type
                     and existing.get("event_timestamp", existing.get("timestamp")) == event.timestamp.isoformat()
                     and int(existing.get("sequence_number", -1)) == event.sequence_number
-                    and existing.get("payload") == event.payload.model_dump()
+                    and to_ddb(existing.get("payload")) == event_record["payload"]
                 )
                 if existing.get("status") != "PROCESSING" or not same_event:
-                    return self._handle_duplicate(
-                        event=event,
-                        attempt_id=attempt_id,
-                        receive_count=receive_count,
-                        now_iso=now_iso,
-                        ingested_at_iso=ingested_at.isoformat(),
-                        latency_ms=latency_ms,
-                        is_delayed=is_delayed,
-                        delay_seconds=delay_seconds,
-                        clock_skew_seconds=clock_skew_seconds,
-                        window_status=window_status,
-                        window_seconds=window_seconds,
-                        owner_user_id=owner_user_id,
-                    )
+                    return duplicate()
+                # Redelivery time and metadata must not change the original decision.
+                ingested_at = datetime.fromisoformat(existing["ingested_at"])
+                is_delayed = existing["is_delayed"]
+                delay_seconds = float(existing["delay_seconds"])
+                clock_skew_seconds = float(existing["clock_skew_seconds"])
+                window_status = existing["window_status"]
+                window_seconds = int(existing["reconciliation_window_seconds"])
+                event = event.model_copy(update={"metadata": from_ddb(existing.get("metadata", {}))})
                 logger.info(
                     "Resuming incomplete event processing",
                     extra={"event_id": event.event_id, "device_id": event.device_id},
@@ -218,84 +226,100 @@ class ReconciliationEngine:
             self._record_attempt(event.event_id, attempt_id, receive_count, "CRASHED_AFTER_COMMIT", now_iso, latency_ms, owner_user_id)
             raise RuntimeError("Simulated worker crash after DynamoDB commit (before SQS delete)")
 
-        # 4. Reconcile sequence & update device state safely
-        anomalies: List[str] = []
-        if is_delayed:
-            anomalies.append("DELAYED")
-        if window_status == "EXPIRED_WINDOW":
-            anomalies.append("WINDOW_EXPIRED")
-        if clock_skew_seconds > 5.0:
-            anomalies.append("CLOCK_SKEW")
+        # Only the accepted event can create its raw archive. Retrying a failed
+        # transaction is safe even if S3 already accepted the first write.
+        s3_uri = self.s3.archive_raw_event(event.device_id, event.event_id, event.model_dump(mode="json"))
+        for retry in range(5):
+            anomalies: List[str] = []
+            if is_delayed:
+                anomalies.append("DELAYED")
+            if window_status == "EXPIRED_WINDOW":
+                anomalies.append("WINDOW_EXPIRED")
+            if clock_skew_seconds > 5.0:
+                anomalies.append("CLOCK_SKEW")
 
-        seq_outcome, missing_found, filled_gap, open_gaps_count = self._reconcile_device_state(
-            event=event,
-            now_iso=now_iso,
-            ingested_at_iso=ingested_at.isoformat(),
-            is_delayed=is_delayed,
-            window_status=window_status,
-        )
+            device_update, seq_outcome, missing_found, filled_gap, open_gaps_count = self._plan_device_update(
+                event=event,
+                now_iso=now_iso,
+                ingested_at_iso=ingested_at.isoformat(),
+                is_delayed=is_delayed,
+                window_status=window_status,
+            )
+            if seq_outcome != "IN_ORDER":
+                anomalies.append(seq_outcome)
+            if filled_gap:
+                anomalies.append("GAP_FILLED")
+
+            primary_outcome = "PROCESSED"
+            if seq_outcome == "OUT_OF_ORDER":
+                primary_outcome = "OUT_OF_ORDER"
+            elif is_delayed:
+                primary_outcome = "DELAYED"
+
+            if window_status == "EXPIRED_WINDOW":
+                reconciliation_status = "EXPIRED_WINDOW"
+            elif filled_gap:
+                reconciliation_status = "GAP_FILLED"
+            elif seq_outcome == "GAP_DETECTED":
+                reconciliation_status = "GAP_OPEN"
+            elif is_delayed or seq_outcome == "OUT_OF_ORDER":
+                reconciliation_status = "RECONCILED_LATE"
+            else:
+                reconciliation_status = "RECONCILED"
+
+            reconciliation = self._reconciliation_item(
+                event=event,
+                outcome=primary_outcome,
+                reconciliation_status=reconciliation_status,
+                anomalies=anomalies,
+                is_delayed=is_delayed,
+                delay_seconds=delay_seconds,
+                clock_skew_seconds=clock_skew_seconds,
+                window_status=window_status,
+                window_seconds=window_seconds,
+                ingested_at_iso=ingested_at.isoformat(),
+                reconciled_at=now_iso,
+                missing_sequences=missing_found,
+                filled_gap=filled_gap,
+                open_gaps_after=open_gaps_count,
+                owner_user_id=owner_user_id,
+            )
+
+            attempt = self._attempt_item(
+                event.event_id, attempt_id, receive_count, primary_outcome, now_iso, latency_ms, owner_user_id
+            )
+            outcome = {
+                "status": primary_outcome,
+                "reconciliation_outcome": primary_outcome,
+                "reconciliation_status": reconciliation_status,
+                "anomalies": anomalies,
+                "filled_gap": filled_gap,
+                "open_gaps_after": open_gaps_count,
+                "s3_uri": s3_uri,
+                "processed_at": datetime.now(timezone.utc).isoformat(),
+            }
+            try:
+                self.repo.commit_reconciliation(event.event_id, outcome, device_update, attempt, reconciliation)
+                break
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "TransactionCanceledException":
+                    raise
+                # Another worker may have completed this event or changed the
+                # device snapshot. Only the former is a duplicate.
+                current = self.repo.events_table.get_item(
+                    Key={"event_id": event.event_id}, ConsistentRead=True
+                ).get("Item")
+                if current and current.get("status") != "PROCESSING":
+                    return duplicate()
+                reasons = exc.response.get("CancellationReasons", [])
+                if retry == 4 or any(r.get("Code") not in (
+                    None, "None", "ConditionalCheckFailed", "TransactionConflict"
+                ) for r in reasons):
+                    raise
+                time.sleep(0.01 * 2**retry)
+
         if owner_user_id:
             self.repo.save_local_device(event.device_id)
-        if seq_outcome != "IN_ORDER":
-            anomalies.append(seq_outcome)
-        if filled_gap:
-            anomalies.append("GAP_FILLED")
-
-        primary_outcome = "PROCESSED"
-        if seq_outcome == "OUT_OF_ORDER":
-            primary_outcome = "OUT_OF_ORDER"
-        elif is_delayed:
-            primary_outcome = "DELAYED"
-
-        if window_status == "EXPIRED_WINDOW":
-            reconciliation_status = "EXPIRED_WINDOW"
-        elif filled_gap:
-            reconciliation_status = "GAP_FILLED"
-        elif seq_outcome == "GAP_DETECTED":
-            reconciliation_status = "GAP_OPEN"
-        elif is_delayed or seq_outcome == "OUT_OF_ORDER":
-            reconciliation_status = "RECONCILED_LATE"
-        else:
-            reconciliation_status = "RECONCILED"
-
-        # Update event record with final reconciliation outcome
-        self.repo.events_table.update_item(
-            Key={"event_id": event.event_id},
-            UpdateExpression=(
-                "SET #status = :status, reconciliation_outcome = :ro, reconciliation_status = :rs, "
-                "anomalies = :an, filled_gap = :fg, open_gaps_after = :og"
-            ),
-            ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues=to_ddb(
-                {
-                    ":status": primary_outcome,
-                    ":ro": primary_outcome,
-                    ":rs": reconciliation_status,
-                    ":an": anomalies,
-                    ":fg": filled_gap,
-                    ":og": open_gaps_count,
-                }
-            ),
-        )
-
-        self._record_attempt(event.event_id, attempt_id, receive_count, primary_outcome, now_iso, latency_ms, owner_user_id)
-        self._record_reconciliation(
-            event=event,
-            outcome=primary_outcome,
-            reconciliation_status=reconciliation_status,
-            anomalies=anomalies,
-            is_delayed=is_delayed,
-            delay_seconds=delay_seconds,
-            clock_skew_seconds=clock_skew_seconds,
-            window_status=window_status,
-            window_seconds=window_seconds,
-            ingested_at_iso=ingested_at.isoformat(),
-            reconciled_at=now_iso,
-            missing_sequences=missing_found,
-            filled_gap=filled_gap,
-            open_gaps_after=open_gaps_count,
-            owner_user_id=owner_user_id,
-        )
 
         if filled_gap:
             self.repo.record_audit_log(
@@ -439,7 +463,7 @@ class ReconciliationEngine:
         original = self.repo.get_event(event.event_id)
         incoming_payload = event.payload.model_dump()
         original_payload = (original or {}).get("payload")
-        payload_changed = original_payload is not None and original_payload != incoming_payload
+        payload_changed = original_payload is not None and to_ddb(original_payload) != to_ddb(incoming_payload)
 
         # Atomically increment duplicate counter on the original event record only.
         dup_resp = self.repo.events_table.update_item(
@@ -520,163 +544,84 @@ class ReconciliationEngine:
             "latency_ms": round(latency_ms, 2),
         }
 
-    def _reconcile_device_state(
-        self,
-        event: EventEnvelope,
-        now_iso: str,
-        ingested_at_iso: Optional[str] = None,
-        is_delayed: bool = False,
-        window_status: str = "ON_TIME",
-    ) -> tuple[str, List[int], bool, int]:
+    def _plan_device_update(
+        self, event: EventEnvelope, now_iso: str, ingested_at_iso: str,
+        is_delayed: bool, window_status: str,
+    ) -> tuple[Dict[str, Any], str, List[int], bool, int]:
+        """Build a guarded update without mutating device state before the transaction."""
+        current = self.repo.device_table.get_item(
+            Key={"device_id": event.device_id}, ConsistentRead=True
+        ).get("Item") or {}
         seq = event.sequence_number
-        window_seconds = max(self.settings.delay_threshold_seconds, self.settings.reconciliation_window_seconds)
+        last_seq = int(current.get("last_sequence", 0))
+        missing = set(current.get("missing_sequences", []))
+        filled = seq in missing
+        new_missing = list(range(last_seq + 1, min(seq, last_seq + 101)))
+        if seq <= last_seq:
+            order = "OUT_OF_ORDER"
+        elif seq > last_seq + 1:
+            order = "GAP_DETECTED"
+        else:
+            order = "IN_ORDER"
+        remaining = sorted((missing | set(new_missing)) - {seq})
+        if remaining:
+            status = "GAP_OPEN"
+        elif is_delayed or window_status == "EXPIRED_WINDOW" or seq <= last_seq:
+            status = "RECONCILED_LATE"
+        else:
+            status = "HEALTHY"
 
-        for _ in range(5):
-            current = self.repo.get_device(event.device_id)
-            if not current:
-                initial_missing = list(range(1, min(seq, 101)))
-                seq_outcome = "IN_ORDER" if seq == 1 else "GAP_DETECTED"
-                reconciliation_status = (
-                    "GAP_OPEN" if initial_missing else ("RECONCILED_LATE" if is_delayed else "HEALTHY")
-                )
-                new_state = to_ddb(
-                    {
-                        "device_id": event.device_id,
-                        "last_sequence": seq,
-                        "last_event_id": event.event_id,
-                        "last_event_timestamp": event.timestamp.isoformat(),
-                        "last_event_ingested_at": ingested_at_iso or now_iso,
-                        "last_activity": now_iso,
-                        "latest_payload": event.payload.model_dump(),
-                        "missing_sequences": initial_missing,
-                        "open_gaps_count": len(initial_missing),
-                        "total_events": 1,
-                        "duplicate_count": 0,
-                        "delayed_events_count": 1 if is_delayed else 0,
-                        "out_of_order_count": 0,
-                        "gaps_detected_count": 1 if initial_missing else 0,
-                        "gaps_filled_count": 0,
-                        "reconciliation_status": reconciliation_status,
-                        "reconciliation_window_seconds": window_seconds,
-                    }
-                )
-                try:
-                    self.repo.device_table.put_item(
-                        Item=new_state,
-                        ConditionExpression="attribute_not_exists(device_id)",
-                    )
-                    return seq_outcome, initial_missing, False, len(initial_missing)
-                except ClientError as exc:
-                    if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                        raise
-                    continue
+        fields = {
+            "missing_sequences": remaining,
+            "open_gaps_count": len(remaining),
+            "reconciliation_status": status,
+            "reconciliation_window_seconds": max(
+                self.settings.delay_threshold_seconds, self.settings.reconciliation_window_seconds
+            ),
+        }
+        if seq > last_seq:
+            fields.update(
+                last_sequence=seq, last_event_id=event.event_id,
+                last_event_timestamp=event.timestamp.isoformat(),
+                last_event_ingested_at=ingested_at_iso, last_activity=now_iso,
+                latest_payload=event.payload.model_dump(),
+            )
+        increments = {
+            "total_events": 1,
+            "delayed_events_count": int(is_delayed),
+            "out_of_order_count": int(order == "OUT_OF_ORDER"),
+            "gaps_detected_count": int(order == "GAP_DETECTED"),
+            "gaps_filled_count": int(filled),
+        }
+        if not current:
+            fields["duplicate_count"] = 0
 
-            last_seq = int(current.get("last_sequence", 0))
-            existing_missing = [int(x) for x in current.get("missing_sequences", [])]
-            filled_gap = seq in existing_missing
+        values = {":" + k: v for k, v in {**fields, **increments}.items()}
+        # total_events changes even when two different late events fill gaps
+        # without advancing last_sequence. Never replace unrelated device fields.
+        if not current:
+            condition = "attribute_not_exists(device_id)"
+        elif "total_events" in current:
+            condition = "total_events = :expected"
+            values[":expected"] = current["total_events"]
+        else:
+            condition = "attribute_exists(device_id) AND attribute_not_exists(total_events)"
+        update = {
+            "Key": {"device_id": event.device_id},
+            "UpdateExpression": (
+                "SET " + ", ".join(f"{k} = :{k}" for k in fields)
+                + " ADD " + ", ".join(f"{k} :{k}" for k in increments)
+            ),
+            "ConditionExpression": condition,
+            "ExpressionAttributeValues": values,
+        }
+        return update, order, new_missing, filled, len(remaining)
 
-            if seq == last_seq + 1:
-                seq_outcome = "IN_ORDER"
-                new_missing: List[int] = []
-            elif seq > last_seq + 1:
-                seq_outcome = "GAP_DETECTED"
-                new_missing = list(range(last_seq + 1, min(seq, last_seq + 101)))
-            else:
-                seq_outcome = "OUT_OF_ORDER"
-                new_missing = []
+    def _record_attempt(self, *args, **kwargs):
+        self.repo.attempts_table.put_item(Item=self._attempt_item(*args, **kwargs))
 
-            merged_missing = sorted(set(existing_missing + new_missing) - {seq})
-            open_gaps_count = len(merged_missing)
-
-            if open_gaps_count > 0:
-                device_recon_status = "GAP_OPEN"
-            elif window_status == "EXPIRED_WINDOW" or is_delayed or seq_outcome == "OUT_OF_ORDER" or filled_gap:
-                device_recon_status = "RECONCILED_LATE"
-            else:
-                device_recon_status = "HEALTHY"
-
-            delayed_inc = 1 if is_delayed else 0
-            ooo_inc = 1 if seq_outcome == "OUT_OF_ORDER" else 0
-            gap_det_inc = 1 if seq_outcome == "GAP_DETECTED" else 0
-            gap_fill_inc = 1 if filled_gap else 0
-
-            if seq > last_seq:
-                try:
-                    self.repo.device_table.update_item(
-                        Key={"device_id": event.device_id},
-                        UpdateExpression=(
-                            "SET last_sequence = :seq, last_event_id = :eid, "
-                            "last_event_timestamp = :ets, last_event_ingested_at = :ing, "
-                            "last_activity = :act, latest_payload = :pay, "
-                            "missing_sequences = :miss, open_gaps_count = :og, "
-                            "reconciliation_status = :rs, reconciliation_window_seconds = :ws "
-                            "ADD total_events :one, delayed_events_count :di, "
-                            "out_of_order_count :oi, gaps_detected_count :gdi, gaps_filled_count :gfi"
-                        ),
-                        ConditionExpression="last_sequence = :expected_last",
-                        ExpressionAttributeValues=to_ddb(
-                            {
-                                ":seq": seq,
-                                ":expected_last": last_seq,
-                                ":eid": event.event_id,
-                                ":ets": event.timestamp.isoformat(),
-                                ":ing": ingested_at_iso or now_iso,
-                                ":act": now_iso,
-                                ":pay": event.payload.model_dump(),
-                                ":miss": merged_missing,
-                                ":og": open_gaps_count,
-                                ":rs": device_recon_status,
-                                ":ws": window_seconds,
-                                ":one": 1,
-                                ":di": delayed_inc,
-                                ":oi": ooo_inc,
-                                ":gdi": gap_det_inc,
-                                ":gfi": gap_fill_inc,
-                            }
-                        ),
-                    )
-                    return seq_outcome, new_missing, filled_gap, open_gaps_count
-                except ClientError as exc:
-                    if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                        continue
-                    raise
-            else:
-                # Out-of-order: only update missing_sequences & counters, NEVER overwrite last_sequence/latest_payload
-                try:
-                    self.repo.device_table.update_item(
-                        Key={"device_id": event.device_id},
-                        UpdateExpression=(
-                            "SET missing_sequences = :miss, open_gaps_count = :og, "
-                            "reconciliation_status = :rs, reconciliation_window_seconds = :ws "
-                            "ADD total_events :one, delayed_events_count :di, "
-                            "out_of_order_count :oi, gaps_filled_count :gfi"
-                        ),
-                        ConditionExpression="last_sequence = :expected_last",
-                        ExpressionAttributeValues=to_ddb(
-                            {
-                                ":expected_last": last_seq,
-                                ":miss": merged_missing,
-                                ":og": open_gaps_count,
-                                ":rs": device_recon_status,
-                                ":ws": window_seconds,
-                                ":one": 1,
-                                ":di": delayed_inc,
-                                ":oi": ooo_inc,
-                                ":gfi": gap_fill_inc,
-                            }
-                        ),
-                    )
-                    return seq_outcome, new_missing, filled_gap, open_gaps_count
-                except ClientError as exc:
-                    if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                        continue
-                    raise
-
-        # Final fallback if contention persisted across all retries
-        raise RuntimeError(f"Could not reconcile device state for {event.device_id} due to contention")
-
-    def _record_attempt(
-        self,
+    @staticmethod
+    def _attempt_item(
         event_id: str,
         attempt_id: str,
         receive_count: int,
@@ -685,7 +630,7 @@ class ReconciliationEngine:
         latency_ms: float,
         owner_user_id: Optional[str] = None,
         extra: Optional[Dict[str, Any]] = None,
-    ) -> None:
+    ) -> Dict[str, Any]:
         item = {
             "event_id": event_id,
             "owner_user_id": owner_user_id,
@@ -697,10 +642,13 @@ class ReconciliationEngine:
         }
         if extra:
             item.update(extra)
-        self.repo.attempts_table.put_item(Item=to_ddb(item))
+        return to_ddb(item)
 
-    def _record_reconciliation(
-        self,
+    def _record_reconciliation(self, **kwargs):
+        self.repo.reconciliations_table.put_item(Item=self._reconciliation_item(**kwargs))
+
+    @staticmethod
+    def _reconciliation_item(
         event: EventEnvelope,
         outcome: str,
         reconciliation_status: str,
@@ -718,7 +666,7 @@ class ReconciliationEngine:
         duplicate_number: Optional[int] = None,
         payload_changed: Optional[bool] = None,
         owner_user_id: Optional[str] = None,
-    ) -> None:
+    ) -> Dict[str, Any]:
         item: Dict[str, Any] = {
             "reconciliation_id": f"rec-{uuid.uuid4()}",
             "event_id": event.event_id,
@@ -745,4 +693,4 @@ class ReconciliationEngine:
             item["duplicate_number"] = duplicate_number
         if payload_changed is not None:
             item["payload_changed"] = payload_changed
-        self.repo.reconciliations_table.put_item(Item=to_ddb(item))
+        return to_ddb(item)
