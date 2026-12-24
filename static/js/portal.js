@@ -355,10 +355,10 @@ document.getElementById("gen-discovery-token-btn")?.addEventListener("click", as
   try {
     const res = await api("/api/v1/portal/discovery/token", { method: "POST" });
     const box = document.getElementById("discovery-token-box");
-    const cmd = `python simulators/wifi_discovery.py --api-url ${location.origin} --token ${res.discovery_token} --scan-subnet`;
+    const cmd = `python simulators/wifi_discovery.py --api-url ${location.origin} --token ${res.discovery_token} --scan-subnet --watch 5`;
     box.classList.remove("hidden");
     box.innerHTML = `${safe(res.notice)}<code>${safe(cmd)}</code>`;
-    notice("Discovery token generated. Run the command on your Wi-Fi computer.");
+    notice("Discovery token generated. Start the command on an always-on computer on this Wi-Fi and leave it running.");
   } catch (e) { notice(e.message, true); }
 });
 document.getElementById("scan-nearby-btn")?.addEventListener("click", async (event) => {
