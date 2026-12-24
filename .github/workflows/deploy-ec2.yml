@@ -34,7 +34,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Run browser simulator tests
-        run: node --test tests/simulator.test.js
+        run: node --test tests/*.test.js
 
   deploy:
     name: Deploy to EC2

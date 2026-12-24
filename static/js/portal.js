@@ -13,6 +13,7 @@ async function api(path, options = {}) {
       headers: {"Content-Type":"application/json", ...options.headers}
     });
     if (r.status === 401 && !path.endsWith("/password")) location.replace("/login");
+    if (r.status === 404 && path === "/api/v1/portal/devices/discovered") throw Object.assign(new Error("API endpoint not found."), {status: 404});
     const d = await r.json();
     if (!r.ok) throw Object.assign(new Error(d.message || d.error || "Request failed"), {response:d, status:r.status});
     return d;
@@ -41,7 +42,7 @@ async function checkConnection() {
 }
 connection.onclick = checkConnection;
 
-function openPanel(name) { document.querySelectorAll(".portal-panel").forEach((e) => e.classList.toggle("active", e.id === `portal-${name}`)); document.querySelectorAll(".portal-tab").forEach((e) => e.classList.toggle("active", e.dataset.panel === name)); if (name === "events") renderEvents(); }
+function openPanel(name) { document.querySelectorAll(".portal-panel").forEach((e) => e.classList.toggle("active", e.id === `portal-${name}`)); document.querySelectorAll(".portal-tab").forEach((e) => e.classList.toggle("active", e.dataset.panel === name)); if (name === "events") renderEvents(); if (name === "devices") loadDiscoveredDevices(); }
 function badge(value) { const s = value || "PENDING", c = s === "PROCESSED" ? "ok" : ["DELAYED", "OUT_OF_ORDER", "GAP_DETECTED"].includes(s) ? "warn" : s === "FAILED" ? "fail" : ""; return `<span class="status-chip ${c}">${safe(s)}</span>`; }
 function renderEvents() {
   const q = document.getElementById("portal-event-search").value.trim().toLowerCase(), dev = document.getElementById("event-device-filter").value, status = document.getElementById("event-status-filter").value;
@@ -95,6 +96,7 @@ async function load() {
   if (loading) { reloadRequested = true; return; }
   clearTimeout(timer);
   loading = true;
+  if (!document.hidden && document.querySelector("#portal-devices.active")) loadDiscoveredDevices();
   try {
     const [devices, events, notifications, activity] = await Promise.all([api("/api/v1/portal/devices"), api("/api/v1/portal/events?page=1&page_size=100"), api("/api/v1/portal/notifications"), api("/api/v1/portal/activity")]);
     state.devices = devices.items || []; state.events = events.items || []; state.notifications = notifications.items || [];
@@ -283,16 +285,35 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) clearTimeout(timer);
   else load();
 });
+let discoveryRequest = 0;
 load();
 
 async function loadDiscoveredDevices() {
+  const requestId = ++discoveryRequest;
+  const status = document.getElementById("discovery-status");
+  const el = document.getElementById("discovered-devices-list");
+  if (!el || !status) return;
   try {
     const data = await api("/api/v1/portal/devices/discovered");
-    const items = data.items || [];
-    const el = document.getElementById("discovered-devices-list");
-    if (!el) return;
+    if (requestId !== discoveryRequest) return;
+    if (!Array.isArray(data.items)) throw new Error("Unexpected discovery response");
+    const items = data.items;
+    status.hidden = !data.synced_at;
+    if (data.synced_at) {
+      const when = new Date(data.synced_at).toLocaleTimeString();
+      status.textContent = data.expired
+        ? "Last sync at " + when + " expired. Run the agent on your current Wi-Fi."
+        : "Last synced at " + when;
+    }
+    el.hidden = !!data.expired;
+    if (data.expired) {
+      el.replaceChildren();
+      return;
+    }
     if (!items.length) {
-      el.innerHTML = '<p class="empty-state">No nearby Wi-Fi devices synced yet. Click "Generate discovery token" and run the agent on your Wi-Fi.</p>';
+      el.innerHTML = data.synced_at
+        ? '<p class="empty-state">No pending devices in the latest sync.</p>'
+        : '<p class="empty-state">No nearby Wi-Fi devices synced yet. Run the agent on your current Wi-Fi.</p>';
       return;
     }
     el.innerHTML = `<table><thead><tr><th>Name</th><th>IP Address</th><th>MAC</th><th>Method</th><th>Last Seen</th><th>Actions</th></tr></thead><tbody>` +
@@ -308,7 +329,7 @@ async function loadDiscoveredDevices() {
       try {
         const res = await api(`/api/v1/portal/devices/discovered/${encodeURIComponent(b.dataset.approveFp)}/approve`, { method: "POST" });
         showOneTimeKey("Wi-Fi device approved", res.device.device_name, res.device_api_key, res.api_key_notice);
-        await Promise.all([load(), loadDiscoveredDevices()]);
+        await load();
         notice("Wi-Fi device registered! Copy its one-time API key.");
       } catch (e) { notice(e.message, true); }
     }));
@@ -320,7 +341,13 @@ async function loadDiscoveredDevices() {
       } catch (e) { notice(e.message, true); }
     }));
   } catch (err) {
-    console.warn("Could not load discovered devices", err);
+    if (requestId !== discoveryRequest) return;
+    el.hidden = true;
+    el.replaceChildren();
+    status.hidden = false;
+    status.textContent = err.status === 404
+      ? "This server is missing the Wi-Fi discovery API. Update the deployed app."
+      : "Could not refresh nearby devices. Retrying automatically.";
   }
 }
 document.getElementById("gen-discovery-token-btn")?.addEventListener("click", async () => {
@@ -333,4 +360,3 @@ document.getElementById("gen-discovery-token-btn")?.addEventListener("click", as
     notice("Discovery token generated. Run the command on your Wi-Fi computer.");
   } catch (e) { notice(e.message, true); }
 });
-loadDiscoveredDevices();

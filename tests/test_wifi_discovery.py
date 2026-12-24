@@ -99,3 +99,46 @@ def test_friendly_name_and_vendor_detection():
     name, method = resolve_device_name("192.0.2.1", "50:c7:bf:00:11:22")
     assert "TP-Link" in name or "Router" in name
     assert method in ("lan_rdns", "lan_mdns", "lan_netbios", "lan_arp")
+
+
+def test_network_change_replaces_pending_devices_only(aws_env):
+    app = create_app(aws_env["settings"])
+    client = _register_and_login(app)
+    url = "/api/v1/portal/devices/discovered"
+    token = client.post("/api/v1/portal/discovery/token").get_json()["discovery_token"]
+    agent = app.test_client()
+
+    def sync(devices):
+        return agent.post(url + "/sync", json={"devices": devices}, headers={"X-Discovery-Token": token})
+
+    assert sync([{"fingerprint": "home"}, {"fingerprint": "saved"}]).status_code == 200
+    saved = client.post(url + "/saved/approve").get_json()["device"]["device_id"]
+    assert sync([{"fingerprint": "college"}]).get_json()["total_discovered"] == 1
+    assert client.post(url + "/home/approve").status_code == 404
+    assert sync([{}]).status_code == 400
+    assert [d["fingerprint"] for d in client.get(url).get_json()["items"]] == ["college"]
+    assert sync([]).get_json()["total_discovered"] == 0
+    assert client.get(url).get_json()["items"] == []
+    assert saved in [d["device_id"] for d in client.get("/api/v1/portal/devices").get_json()["items"]]
+
+
+def test_pending_devices_expire_by_server_time(aws_env):
+    app = create_app(aws_env["settings"])
+    client = _register_and_login(app)
+    url = "/api/v1/portal/devices/discovered"
+    assert client.post(url + "/sync", json={"devices": [
+        {"fingerprint": "old", "last_seen": "2099-01-01T00:00:00Z"}
+    ]}).status_code == 200
+    repo = app.extensions["relaygrid"]["repo"]
+    email = "wifi@example.test"
+    stamp = repo.get_user(email)["discovery_synced_at"]
+    repo.update_user(email, discovery_synced_at="2000-01-01T00:00:00+00:00")
+    assert not repo.remove_discovery(email, "old", stamp)
+    response = client.get(url).get_json()
+    assert response["expired"] is True
+    assert response["items"] == []
+    assert client.post(url + "/old/approve").status_code == 404
+    assert client.delete(url + "/old").status_code == 404
+    assert client.post(url + "/sync", json={"devices": [{"fingerprint": "new"}]}).status_code == 200
+    assert client.delete(url + "/new").status_code == 200
+    assert client.get(url).get_json()["items"] == []
