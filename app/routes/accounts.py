@@ -362,6 +362,14 @@ def _discovery_is_current(user):
     return timedelta(0) <= age < DISCOVERY_MAX_AGE
 
 
+def _discovery_agent_online(user, max_age=45):
+    try:
+        seen = datetime.fromisoformat(user.get("discovery_agent_seen_at", ""))
+        age = datetime.now(timezone.utc) - seen
+    except (TypeError, ValueError):
+        return False
+    return timedelta(0) <= age <= timedelta(seconds=max_age)
+
 @account_bp.route("/api/v1/portal/devices/discovered", methods=["GET"])
 def list_discovered_devices_api():
     user = _current_user()
@@ -372,7 +380,7 @@ def list_discovered_devices_api():
     items = sorted(discovered.values(), key=lambda x: x.get("last_seen", ""), reverse=True)
     synced_at = user.get("discovery_synced_at")
     response = jsonify(items=items, synced_at=synced_at, expired=bool(synced_at and not current),
-                       scan_status=user.get("discovery_scan_status", "idle"))
+                       scan_status=user.get("discovery_scan_status", "idle"), scan_request_id=user.get("discovery_scan_request_id"), scan_requested_at=user.get("discovery_scan_requested_at"), agent_online=_discovery_agent_online(user))
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -406,6 +414,8 @@ def poll_discovery_scan_api():
     user = _repo().get_user_by_discovery_token(token_hash)
     if not user or user.get("status") != "active" or not hmac.compare_digest(token_hash, str(user.get("discovery_token_hash", ""))):
         return jsonify({"error": "Unauthorized"}), 401
+    if not _discovery_agent_online(user, 20):
+        _repo().update_user(user["email"], discovery_agent_seen_at=datetime.now(timezone.utc).isoformat())
     request_id = user.get("discovery_scan_request_id")
     if user.get("discovery_scan_status") != "pending" or not request_id:
         return jsonify(status="idle"), 200
