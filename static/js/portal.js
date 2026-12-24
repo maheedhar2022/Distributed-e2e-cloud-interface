@@ -2,7 +2,8 @@ const state = { devices: [], events: [], notifications: [] };
 const safe = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const notice = (message, error = false) => { const el = document.getElementById("portal-notice"); el.textContent = message; el.classList.remove("hidden", "error"); if (error) el.classList.add("error"); setTimeout(() => el.classList.add("hidden"), 5000); };
 const connection = document.getElementById("connection");
-document.getElementById("ingest-address").textContent = new URL("/api/v1/events", location.origin).href;
+function ingestAddress(origin) { const url = new URL("/api/v1/events", origin); return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) ? url.href : "Configure HTTPS for remote ingestion, then reopen this page."; }
+document.getElementById("ingest-address").textContent = ingestAddress(location.origin);
 
 async function api(path, options = {}) {
   const read = !options.method || options.method === "GET";
@@ -60,6 +61,8 @@ function renderDevices() {
     ...active.map(d => new Option(d.device_name || d.device_id, d.device_id)));
   if (active.some(d => d.device_id === previousWeather)) weatherDevice.value = previousWeather;
   else if (active.length === 1) weatherDevice.value = active[0].device_id;
+  weatherDevice.dispatchEvent(new Event("change"));
+  document.querySelectorAll("[data-open-devices]").forEach(link => link.hidden = active.length > 0);
   const selected = document.getElementById("sim-device").value;
   document.getElementById("sim-device").innerHTML = '<option value="">Select one of your active devices</option>' + active.map((d) => `<option value="${safe(d.device_id)}">${safe(d.device_name)} · ${safe(d.device_id)}</option>`).join("");
   if (active.some(d => d.device_id === selected)) document.getElementById("sim-device").value = selected;

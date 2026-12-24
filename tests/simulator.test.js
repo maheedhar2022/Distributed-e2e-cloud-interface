@@ -22,6 +22,13 @@ test("preview matches request and reconnect preserves buffered telemetry", async
   get("sim-humidity").valueAsNumber = 45;
   get("sim-battery").valueAsNumber = 90;
   vm.runInNewContext(fs.readFileSync("static/js/simulator.js","utf8"),context);
+  assert.equal(get("submit").disabled, false);
+  get("sim-device").value = "";
+  get("sim-device").onchange();
+  assert.equal(get("submit").disabled, true);
+  get("sim-device").value = "device";
+  get("sim-device").onchange();
+  assert.equal(get("submit").disabled, false);
   const submit = () => get("event-sim-form").onsubmit({preventDefault() {}});
   const read = () => JSON.parse(storage.get("relaygrid.offline.test"));
   const preview = JSON.parse(get("request-body").textContent);
