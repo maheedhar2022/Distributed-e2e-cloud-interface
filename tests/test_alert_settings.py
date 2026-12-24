@@ -17,7 +17,8 @@ def _register_and_login(app, email="alerts@example.test", password="StrongPasswo
     return client
 
 
-def test_webhook_ssrf_protection():
+def test_webhook_ssrf_protection(monkeypatch):
+    monkeypatch.setattr("app.services.alert_delivery.socket.getaddrinfo", lambda *args: [(None, None, None, None, ("93.184.216.34", 443))])
     assert is_safe_webhook_url("http://169.254.169.254/latest/meta-data/", is_local=False)[0] is False
     assert is_safe_webhook_url("http://169.254.169.254/latest/meta-data/", is_local=True)[0] is False
     assert is_safe_webhook_url("http://127.0.0.1:8000/hook", is_local=False)[0] is False
@@ -76,3 +77,29 @@ def test_sns_email_subscribe_creates_subscription(aws_env):
     assert sub.status_code == 201
     assert sub.get_json()["email"] == "snssub@example.test"
     assert sub.get_json()["status"] in ("pending_confirmation", "confirmed")
+
+
+def test_unresolved_webhook_is_blocked(monkeypatch):
+    import socket
+    from unittest.mock import Mock
+    from app.services import alert_delivery
+
+    post = Mock()
+    monkeypatch.setattr(alert_delivery.socket, "getaddrinfo", Mock(side_effect=socket.gaierror("unavailable")))
+    monkeypatch.setattr(alert_delivery.requests, "post", post)
+    result = alert_delivery.send_webhook_alert("https://example.invalid/hook", {})
+    assert result["status"] == "blocked"
+    assert result["message"] == "Webhook URL could not be resolved."
+    post.assert_not_called()
+
+def test_webhook_redirect_is_not_followed(monkeypatch):
+    from unittest.mock import Mock
+    from app.services import alert_delivery
+
+    post = Mock(return_value=Mock(status_code=302))
+    monkeypatch.setattr(alert_delivery.requests, "post", post)
+    url = "https://93.184.216.34/hook"
+    payload = {"message": "test"}
+    result = alert_delivery.send_webhook_alert(url, payload)
+    assert result["status"] == "error"
+    post.assert_called_once_with(url, json=payload, timeout=5, allow_redirects=False)
