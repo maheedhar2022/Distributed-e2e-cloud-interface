@@ -93,6 +93,16 @@ def _rate_arg(body: Dict[str, Any], name: str, default: float = 0.0) -> float:
 
 @api_bp.route("/health", methods=["GET"])
 def health_check():
+    """Public liveness response; keep infrastructure diagnostics private."""
+    response = jsonify(status="ok")
+    response.headers["Cache-Control"] = "no-store"
+    return response, 200
+
+
+@api_bp.route("/admin/health", methods=["GET"])
+@_admin_required
+def admin_health_check():
+    """Return dependency diagnostics to administrators only."""
     ctx = _ctx()
     settings = ctx["settings"]
     clients = ctx["clients"]

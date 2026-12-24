@@ -81,7 +81,7 @@ async function api(path, options = {}) {
     throw new Error("Please sign in again.");
   }
   const data = await response.json();
-  if (!response.ok && !(path === "health" && data.status === "degraded")) {
+  if (!response.ok && !(path === "admin/health" && data.status === "degraded")) {
     throw new Error(data.message || "Could not load " + path.split("?")[0]);
   }
   return data;
@@ -374,7 +374,7 @@ async function refresh(full = true) {
     renderTable(data);
   })];
   if (full) {
-    jobs.push(load("stats", stats), load("health", data => {
+    jobs.push(load("stats", stats), load("admin/health", data => {
       operations.health(data.checks);
       serviceStatus = data.status;
       serviceChecks = data.checks || {};
