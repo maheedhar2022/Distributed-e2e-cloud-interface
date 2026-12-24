@@ -142,3 +142,15 @@
   .hero-proof { gap: 6px; font-size: 9px; }
   .hero-visual { min-height: 300px; }.edge-card { top: 26px; }.cloud-card { bottom: 32px; }
 }
+/* Improve legibility of public navigation and form guidance. */
+.auth-page header.auth-nav { gap: 24px; }
+.auth-page header.auth-nav > .brand-lockup { flex-shrink: 0; }
+.public-links a { color: #514e64; font-size: 14px; }
+.auth-page .button-quiet, .auth-page .button-primary { font-size: 14px; }
+.contact-form label, .login-card label { color: #454256; font-size: 14px; }
+.contact-form input, .contact-form textarea, .login-card input { font-size: 16px; }
+.field-hint, .login-footnote, .login-register-prompt { color: #56536a; font-size: 13px; }
+.info-lede, .info-copy p { color: #56536a; }
+.info-copy p { font-size: 14px; }
+.info-return, .login-home-link { font-size: 14px; }
+.login-error, .login-success { font-size: 14px; }

@@ -1,9 +1,17 @@
+from urllib.parse import urlsplit
 import os
 from dataclasses import dataclass, field
 from typing import List, Optional
 from dotenv import load_dotenv
 
 load_dotenv()
+
+def _is_safe_local_endpoint(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        return parts.scheme == "http" and parts.hostname in {"127.0.0.1", "localhost", "moto", "localstack"} and parts.username is None and parts.port != 0
+    except ValueError:
+        return False
 
 
 @dataclass
@@ -88,12 +96,7 @@ class Settings:
                 raise RuntimeError(
                     "SAFETY GUARD: APP_ENV=local requires AWS_ENDPOINT_URL to point to a local emulator."
                 )
-            if not (
-                self.aws_endpoint_url.startswith("http://127.0.0.1")
-                or self.aws_endpoint_url.startswith("http://localhost")
-                or self.aws_endpoint_url.startswith("http://moto")
-                or self.aws_endpoint_url.startswith("http://localstack")
-            ):
+            if not _is_safe_local_endpoint(self.aws_endpoint_url):
                 raise RuntimeError(
                     f"SAFETY GUARD: Unsafe local endpoint URL '{self.aws_endpoint_url}'."
                 )
@@ -110,6 +113,8 @@ class Settings:
                 raise RuntimeError(
                     "SAFETY GUARD: Cloud mode requires custom SECRET_KEY and ADMIN_API_KEY values."
                 )
+            if any(k in ("relaygrid-edge-key-01", "relaygrid-edge-key-02") for k in self.edge_api_keys):
+                raise  RuntimeError("SAFETY GUARD: Cloud mode cannot use default EDGE_API_KEYS.")
 
 
 def get_settings() -> Settings:
